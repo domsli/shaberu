@@ -10,13 +10,16 @@ import {
   type InstalledDictionary,
 } from './search';
 import type { SqlDatabase, SqlDriver } from './sql';
-import { createUserDataSchema, History } from './user-data';
+import { createUserDataSchema, History, SentNotes, Settings } from './user-data';
+import type { AnkiConfig } from './anki';
 import type { DictionaryInfo, HistoryItem, ImportOptions, ResultGroup, SearchResult } from './types';
 
 export * from './types';
 export { InvalidDictionaryError } from './importer';
 export { DICTIONARY_SCHEMA_VERSION } from './dictionary-db';
 export { youglishUrl } from './youglish';
+export { ANKI_PLACEHOLDERS, buildAddNoteUrl, fillTemplate, parseAnkiCallback, type AnkiConfig } from './anki';
+export { definitionsToHtml, structuredContentToHtml } from './html';
 export { structuredContentText, definitionText } from './definition-text';
 export type { SqlDatabase, SqlDriver, SqlParams, SqlRow, SqlStatement, SqlValue } from './sql';
 
@@ -56,6 +59,11 @@ export interface Engine {
   /** History, newest first. */
   listHistory(): HistoryItem[];
   clearHistory(): void;
+  /** Records a Sent Note after AnkiMobile confirmed the add, making the pair Mined. */
+  recordSentNote(expression: string, reading: string): void;
+  isMined(expression: string, reading: string): boolean;
+  getAnkiConfig(): AnkiConfig | null;
+  saveAnkiConfig(config: AnkiConfig): void;
   close(): void;
 }
 
@@ -115,6 +123,8 @@ export function createEngine({ driver }: EngineOptions): Engine {
   createMainSchema(main);
   createUserDataSchema(main);
   const history = new History(main);
+  const sentNotes = new SentNotes(main);
+  const settings = new Settings(main);
   const readers = new Map<string, DictionaryReader>();
 
   function rows(): DictionaryRow[] {
@@ -152,6 +162,7 @@ export function createEngine({ driver }: EngineOptions): Engine {
       expression,
       reading,
       frequencies,
+      mined: sentNotes.isMined(expression, reading),
       pitches: dicts.flatMap((d) =>
         reader(d)
           .getPitches(expression, reading)
@@ -270,6 +281,10 @@ export function createEngine({ driver }: EngineOptions): Engine {
     recordHistory: (expression, reading) => history.record(expression, reading),
     listHistory: () => history.list(),
     clearHistory: () => history.clear(),
+    recordSentNote: (expression, reading) => sentNotes.record(expression, reading),
+    isMined: (expression, reading) => sentNotes.isMined(expression, reading),
+    getAnkiConfig: () => settings.get<AnkiConfig>('anki'),
+    saveAnkiConfig: (config) => settings.set('anki', config),
 
     close() {
       for (const r of readers.values()) r.db.close();

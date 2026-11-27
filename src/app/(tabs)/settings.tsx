@@ -73,6 +73,16 @@ export default function SettingsScreen() {
         </Text>
       </Pressable>
 
+      <View style={common.separator} />
+      <Text style={common.heading}>Anki</Text>
+      <Link href="/anki-settings" style={styles.link}>
+        Profile, deck, note type and fields
+      </Link>
+
+      <View style={common.separator} />
+      <Link href="/credits" style={styles.link}>
+        Credits and licences
+      </Link>
     </ScrollView>
   );
 }

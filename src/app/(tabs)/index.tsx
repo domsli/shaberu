@@ -49,6 +49,11 @@ function ResultRow({ group }: { group: ResultGroup }) {
       <View style={styles.heading}>
         <Text style={styles.expression}>{group.expression}</Text>
         {group.reading !== group.expression && <Text style={styles.reading}>{group.reading}</Text>}
+        {group.mined && (
+          <Text style={styles.mined} accessibilityLabel="Mined">
+            ✓
+          </Text>
+        )}
       </View>
       {first?.definitions.slice(0, 2).map((d, i) => <DefinitionSummary key={i} definition={d} />)}
     </Pressable>
@@ -70,4 +75,5 @@ const styles = StyleSheet.create({
   heading: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
   expression: { fontSize: 22, color: colors.text },
   reading: { fontSize: 15, color: colors.muted },
+  mined: { fontSize: 15, color: colors.mined, fontWeight: '700' },
 });

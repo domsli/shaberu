@@ -79,6 +79,8 @@ export interface ResultGroup {
   frequencies: Frequency[];
   /** Pitch accent data, in Dictionary priority order. */
   pitches: PitchAccent[];
+  /** Whether at least one Sent Note exists for this Expression + Reading. */
+  mined: boolean;
 }
 
 export type QueryKind = 'japanese' | 'english';

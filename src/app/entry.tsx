@@ -3,6 +3,7 @@ import { useEffect, useMemo } from 'react';
 import * as WebBrowser from 'expo-web-browser';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { youglishUrl, type Tag } from '../engine';
+import { addToAnki } from '../services/anki';
 import { getEngine, notifyEngineChanged, useEngineVersion } from '../services/engine';
 import { DefinitionView } from '../ui/DefinitionView';
 import { PitchAccentView } from '../ui/PitchAccentView';
@@ -43,11 +44,15 @@ export default function EntryScreen() {
             {entry.reading}
           </Text>
         )}
+        {entry.mined && <Text style={styles.mined}>✓ Mined</Text>}
       </View>
 
       <PitchAccentView pitches={entry.pitches} />
 
       <View style={styles.actions}>
+        <Pressable style={[common.button, styles.action]} accessibilityRole="button" onPress={() => addToAnki(entry)}>
+          <Text style={common.buttonText}>{entry.mined ? 'Add to Anki again' : 'Add to Anki'}</Text>
+        </Pressable>
         <Pressable
           style={[common.secondaryButton, styles.action]}
           accessibilityRole="link"
@@ -104,6 +109,7 @@ const styles = StyleSheet.create({
   action: { flex: 1 },
   expression: { fontSize: 34, color: colors.text },
   reading: { fontSize: 18, color: colors.muted },
+  mined: { fontSize: 14, color: colors.mined, fontWeight: '600' },
   dictionary: { gap: 8 },
   dictionaryTitle: { fontSize: 13, fontWeight: '600', color: colors.muted, textTransform: 'uppercase' },
   entry: { gap: 6 },
