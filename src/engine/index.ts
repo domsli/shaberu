@@ -37,7 +37,8 @@ export interface Engine {
   importDictionary(zip: Uint8Array, options?: ImportOptions): Promise<DictionaryInfo>;
   /**
    * Registers a prebuilt Dictionary database file that is already in the
-   * driver's directory (the downloaded Bundled Dictionary). Throws
+   * driver's directory (the downloaded Bundled Dictionary). It replaces any
+   * previous Bundled Dictionary, taking its place in the priority order. Throws
    * InvalidDictionaryError, and deletes the file, if it is not a Dictionary
    * database this engine can read.
    */
@@ -203,12 +204,29 @@ export function createEngine({ driver }: EngineOptions): Engine {
         driver.delete(fileName);
         throw new InvalidDictionaryError('The downloaded file is not a Dictionary this version of the app can read.');
       }
+      // A new Bundled Dictionary build replaces the old one in its place in the
+      // priority order. The old one stays in use until this point.
+      const previous = rows().find((r) => r.bundled_version !== null && r.file !== fileName);
       const id = newId();
-      main.run(
-        'INSERT INTO dictionaries (id, file, title, revision, priority, bundled_version) VALUES (?, ?, ?, ?, ?, ?)',
-        [id, fileName, meta.title, meta.revision, nextPriority(), bundledVersion],
-      );
+      main.exec('BEGIN');
+      try {
+        if (previous) main.run('DELETE FROM dictionaries WHERE id = ?', [previous.id]);
+        main.run(
+          'INSERT INTO dictionaries (id, file, title, revision, priority, bundled_version) VALUES (?, ?, ?, ?, ?, ?)',
+          [id, fileName, meta.title, meta.revision, previous ? previous.priority : nextPriority(), bundledVersion],
+        );
+        main.exec('COMMIT');
+      } catch (e) {
+        main.exec('ROLLBACK');
+        db.close();
+        throw e;
+      }
       readers.set(id, new DictionaryReader(db));
+      if (previous) {
+        readers.get(previous.id)?.db.close();
+        readers.delete(previous.id);
+        driver.delete(previous.file);
+      }
       return info(id);
     },
 

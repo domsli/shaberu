@@ -3,6 +3,7 @@ import { Gunzip } from 'fflate';
 import { useSyncExternalStore } from 'react';
 import {
   bundledAssetUrls,
+  isNewerBundledVersion,
   parseBundledManifest,
   type BundledDictionaryManifest,
 } from '../engine/bundled-manifest';
@@ -157,4 +158,53 @@ export async function installBundledDictionary(manifest?: BundledDictionaryManif
 /** Stops a Bundled Dictionary download in progress, if any. */
 export function cancelBundledDownload(): void {
   cancelCurrent?.();
+}
+
+/** A newer Bundled Dictionary build the user has not dismissed this session, if any. */
+let availableUpdate: BundledDictionaryManifest | null = null;
+const updateListeners = new Set<() => void>();
+
+function setAvailableUpdate(next: BundledDictionaryManifest | null) {
+  availableUpdate = next;
+  for (const l of updateListeners) l();
+}
+
+export function useAvailableUpdate(): BundledDictionaryManifest | null {
+  return useSyncExternalStore(
+    (l) => {
+      updateListeners.add(l);
+      return () => updateListeners.delete(l);
+    },
+    () => availableUpdate,
+  );
+}
+
+/**
+ * Compares the installed Bundled Dictionary with the latest manifest and
+ * records a newer build as an available update. Returns whether one exists.
+ * Network failures are quiet: the app works offline.
+ */
+export async function checkForBundledUpdate(): Promise<boolean> {
+  const installed = getEngine().getBundledDictionary();
+  if (!installed?.bundledVersion) return false;
+  try {
+    const latest = await fetchLatestManifest();
+    const newer = isNewerBundledVersion(latest.version, installed.bundledVersion);
+    setAvailableUpdate(newer ? latest : null);
+    return newer;
+  } catch {
+    return false;
+  }
+}
+
+export function dismissBundledUpdate(): void {
+  setAvailableUpdate(null);
+}
+
+/** Downloads and installs the available update; the current build stays usable meanwhile. */
+export async function installBundledUpdate(): Promise<void> {
+  const update = availableUpdate;
+  if (!update) return;
+  await installBundledDictionary(update);
+  if (status.phase === 'done') setAvailableUpdate(null);
 }

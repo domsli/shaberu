@@ -41,3 +41,14 @@ export function parseBundledManifest(value: unknown): BundledDictionaryManifest 
   if (numbers.some((k) => typeof m[k] !== 'number')) return null;
   return m as unknown as BundledDictionaryManifest;
 }
+
+/** Whether a published Bundled Dictionary version is newer than the installed one (e.g. 2026.12.20.0 > 2026.11.23.0). */
+export function isNewerBundledVersion(latest: string, installed: string): boolean {
+  const a = latest.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  const b = installed.split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d !== 0) return d > 0;
+  }
+  return false;
+}

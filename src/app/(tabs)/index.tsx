@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { ResultGroup } from '../../engine';
 import { getEngine, useEngineVersion } from '../../services/engine';
+import { BundledUpdateNotice } from '../../ui/BundledUpdateNotice';
 import { DefinitionSummary } from '../../ui/DefinitionView';
 import { NoDictionaryGate } from '../../ui/NoDictionaryGate';
 import { colors, common } from '../../ui/theme';
@@ -27,6 +28,7 @@ export default function SearchScreen() {
         clearButtonMode="while-editing"
         returnKeyType="search"
       />
+      <BundledUpdateNotice />
       <FlatList
         data={result.groups}
         keyExtractor={(g) => `${g.expression}\u0000${g.reading}`}
