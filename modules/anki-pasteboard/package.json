@@ -1,0 +1,9 @@
+{
+  "name": "anki-pasteboard",
+  "version": "1.0.0",
+  "description": "Reads AnkiMobile's infoForAdding data (pasteboard type net.ankimobile.json)",
+  "license": "GPL-3.0-or-later",
+  "author": "Shaberu contributors",
+  "homepage": "https://github.com/domsli/shaberu",
+  "main": "index.ts"
+}

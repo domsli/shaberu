@@ -20,6 +20,7 @@ export { DICTIONARY_SCHEMA_VERSION } from './dictionary-db';
 export { youglishUrl } from './youglish';
 export { ANKI_PLACEHOLDERS, buildAddNoteUrl, fillTemplate, parseAnkiCallback, type AnkiConfig } from './anki';
 export { definitionsToHtml, structuredContentToHtml } from './html';
+export { parseAnkiInfo, type AnkiInfo, type AnkiNoteTypeInfo, type AnkiProfileInfo } from './anki-info';
 export { structuredContentText, definitionText } from './definition-text';
 export type { SqlDatabase, SqlDriver, SqlParams, SqlRow, SqlStatement, SqlValue } from './sql';
 
