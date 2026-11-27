@@ -1,3 +1,4 @@
+import { containsJapanese } from './kana';
 import type { Definition, StructuredContent } from './types';
 
 /** Elements that start a new line in extracted text. */
@@ -7,9 +8,8 @@ const SKIPPED_TAGS = new Set(['rt', 'rp', 'img']);
 
 function isMetadata(data: Record<string, string> | undefined): boolean {
   // Jitendex and similar dictionaries mark tag badges (part of speech, field,
-  // dialect...) with data-content="...-info"; they are not meanings.
-  const content = data?.content;
-  return typeof content === 'string' && content.endsWith('-info');
+  // dialect...) with data-class="tag"; they are not meanings.
+  return data?.class === 'tag';
 }
 
 function collectText(node: StructuredContent, out: string[]): void {
@@ -73,13 +73,13 @@ export function normaliseMeaning(text: string): string {
 
 /**
  * The individual meanings in a definition's text: each line, split on
- * semicolons, normalised. Long sentences (e.g. examples) are skipped since a
- * Query can never be their whole meaning.
+ * semicolons, normalised. Long sentences (e.g. examples) and Japanese text are
+ * skipped since an English Query can never be their whole meaning.
  */
 export function meaningsOf(text: string): string[] {
   const out = new Set<string>();
   for (const part of text.split(/[\n;；]/)) {
-    if (part.length > MAX_MEANING_LENGTH) continue;
+    if (part.length > MAX_MEANING_LENGTH || containsJapanese(part)) continue;
     const m = normaliseMeaning(part);
     if (m.length > 0) out.add(m);
   }

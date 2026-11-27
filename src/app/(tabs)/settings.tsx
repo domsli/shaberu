@@ -1,3 +1,4 @@
+import { Link } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { DictionaryInfo } from '../../engine';
@@ -110,4 +111,5 @@ const styles = StyleSheet.create({
   dictionaryText: { flex: 1 },
   iconButton: { paddingHorizontal: 8, paddingVertical: 6 },
   iconButtonText: { fontSize: 16, color: colors.accent },
+  link: { fontSize: 16, color: colors.accent, paddingVertical: 8 },
 });

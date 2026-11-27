@@ -1,6 +1,7 @@
 import { strFromU8, unzipSync } from 'fflate';
 import {
   createDictionaryIndexes,
+  encodeDefinitions,
   createDictionarySchema,
   DICTIONARY_SCHEMA_VERSION,
 } from './dictionary-db';
@@ -196,11 +197,12 @@ export async function importDictionaryInto(
     insertTag.finalize();
 
     const insertTerm = db.prepare(
-      `INSERT INTO terms (id, expression, reading, expression_h, reading_h, definition_tags, rules, score, glossary, sequence, term_tags)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO terms (id, expression, reading, expression_h, reading_h, definition_tags, rules, score, sequence, term_tags)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
+    const insertDefinitions = db.prepare('INSERT INTO definitions (term_id, glossary) VALUES (?, ?)');
     const insertText = db.prepare('INSERT INTO glossary_fts (rowid, text) VALUES (?, ?)');
-    const insertMeaning = db.prepare('INSERT INTO meanings (term_id, text) VALUES (?, ?)');
+    const insertMeaning = db.prepare('INSERT OR IGNORE INTO meanings (term_id, text, position) VALUES (?, ?, ?)');
     let termId = 0;
     for (const bank of termBanks) {
       for (const row of readBank(zip, bank)) {
@@ -221,17 +223,18 @@ export async function importDictionaryInto(
           typeof row[2] === 'string' ? row[2] : '',
           typeof row[3] === 'string' ? row[3] : '',
           Number(row[4]) || 0,
-          JSON.stringify(definitions),
           index.format === 1 ? 0 : Number(row[6]) || 0,
           index.format === 1 ? '' : typeof row[7] === 'string' ? row[7] : '',
         ]);
+        insertDefinitions.run([termId, encodeDefinitions(definitions)]);
         const text = definitions.map(definitionText).join('\n');
         if (text.length > 0) insertText.run([termId, text]);
-        for (const m of meaningsOf(text)) insertMeaning.run([termId, m]);
+        meaningsOf(text).forEach((m, position) => insertMeaning.run([termId, m, position]));
       }
       await step('Importing terms');
     }
     insertTerm.finalize();
+    insertDefinitions.finalize();
     insertText.finalize();
     insertMeaning.finalize();
 

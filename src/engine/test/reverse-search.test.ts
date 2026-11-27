@@ -75,6 +75,19 @@ describe('Reverse Search', () => {
     expect(keys(engine.search('cat').groups)).toEqual(['猫【ねこ】', '飼い猫【かいねこ】', 'あやとり【あやとり】']);
   });
 
+  it('among whole-meaning matches without frequency data, prefers Entries where it is an earlier meaning', async () => {
+    const { engine } = createTestEngine();
+    await engine.importDictionary(
+      buildDictionaryZip({
+        terms: [
+          term('遣る', 'やる', ['to send', 'to give', 'to do', 'to eat'], { score: 200 }),
+          term('食べる', 'たべる', ['to eat', 'to live on'], { score: 200 }),
+        ],
+      }),
+    );
+    expect(keys(engine.search('eat').groups)).toEqual(['食べる【たべる】', '遣る【やる】']);
+  });
+
   it('returns nothing for a Query with no words', async () => {
     expect((await engine()).search('!!').groups).toEqual([]);
   });

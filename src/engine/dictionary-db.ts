@@ -1,3 +1,4 @@
+import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate';
 import type { SqlDatabase } from './sql';
 import type { Definition, EntryDefinitions, PitchPosition, Tag } from './types';
 
@@ -19,16 +20,22 @@ export function createDictionarySchema(db: SqlDatabase): void {
       definition_tags TEXT NOT NULL,
       rules TEXT NOT NULL,
       score INTEGER NOT NULL,
-      glossary TEXT NOT NULL,
       sequence INTEGER NOT NULL,
       term_tags TEXT NOT NULL
     );
+    -- JSON of each term's Definitions, deflate-compressed. Kept apart from
+    -- terms (it is most of the file) so scanning terms stays fast.
+    CREATE TABLE definitions (term_id INTEGER PRIMARY KEY, glossary BLOB NOT NULL);
     CREATE TABLE tags (name TEXT PRIMARY KEY, category TEXT NOT NULL, sort_order INTEGER NOT NULL, notes TEXT NOT NULL);
     CREATE TABLE frequencies (expression TEXT NOT NULL, reading TEXT, value REAL NOT NULL, display TEXT NOT NULL);
     -- Reverse Search: the plain text of each term's definitions (rowid = terms.id),
     -- and each individual meaning, normalised, for whole-meaning ranking.
     CREATE VIRTUAL TABLE glossary_fts USING fts5(text, content='', tokenize='unicode61');
-    CREATE TABLE meanings (term_id INTEGER NOT NULL, text TEXT NOT NULL);
+    -- position: the meaning's index within its term's definitions (0 = first).
+    CREATE TABLE meanings (
+      text TEXT NOT NULL, term_id INTEGER NOT NULL, position INTEGER NOT NULL,
+      PRIMARY KEY (text, term_id)
+    ) WITHOUT ROWID;
     CREATE TABLE pitches (expression TEXT NOT NULL, reading TEXT NOT NULL, positions TEXT NOT NULL);
     -- Images referenced by definitions, kept on the phone for the renderer.
     CREATE TABLE media (path TEXT PRIMARY KEY, data BLOB NOT NULL);
@@ -42,7 +49,6 @@ export function createDictionaryIndexes(db: SqlDatabase): void {
     CREATE INDEX terms_reading_h ON terms(reading_h);
     CREATE INDEX terms_key ON terms(expression, reading);
     CREATE INDEX frequencies_expression ON frequencies(expression);
-    CREATE INDEX meanings_text ON meanings(text);
     CREATE INDEX pitches_expression ON pitches(expression);
   `);
 }
@@ -73,7 +79,7 @@ interface TermRecord {
   definition_tags: string;
   rules: string;
   score: number;
-  glossary: string;
+  glossary: Uint8Array;
   term_tags: string;
 }
 
@@ -81,6 +87,8 @@ export interface TermMatch {
   expression: string;
   reading: string;
   score: number;
+  /** For whole-meaning matches: the meaning's position in the Entry (0 = first). */
+  position?: number;
 }
 
 export interface FrequencyRecord {
@@ -146,7 +154,7 @@ export class DictionaryReader {
   /** Entries with a meaning equal to this normalised meaning. */
   findByMeaning(meaning: string): TermMatch[] {
     return this.db.all<TermMatch>(
-      `SELECT DISTINCT t.expression, t.reading, t.score FROM meanings m JOIN terms t ON t.id = m.term_id
+      `SELECT t.expression, t.reading, t.score, m.position FROM meanings m JOIN terms t ON t.id = m.term_id
        WHERE m.text = ? LIMIT ${CANDIDATE_LIMIT}`,
       [meaning],
     );
@@ -195,11 +203,12 @@ export class DictionaryReader {
   /** All Entries with this Expression + Reading. */
   getEntries(expression: string, reading: string): EntryDefinitions[] {
     const rows = this.db.all<TermRecord>(
-      'SELECT * FROM terms WHERE expression = ? AND reading = ? ORDER BY score DESC, id',
+      `SELECT t.*, d.glossary FROM terms t JOIN definitions d ON d.term_id = t.id
+       WHERE t.expression = ? AND t.reading = ? ORDER BY t.score DESC, t.id`,
       [expression, reading],
     );
     return rows.map((r) => ({
-      definitions: JSON.parse(r.glossary) as Definition[],
+      definitions: decodeDefinitions(r.glossary),
       definitionTags: this.resolveTags(r.definition_tags),
       termTags: this.resolveTags(r.term_tags),
       rules: splitSpaces(r.rules),
@@ -219,6 +228,14 @@ export class DictionaryReader {
       (name) => this.tagCache!.get(name) ?? { name, category: '', notes: '', order: 0 },
     );
   }
+}
+
+export function encodeDefinitions(definitions: Definition[]): Uint8Array {
+  return deflateSync(strToU8(JSON.stringify(definitions)));
+}
+
+export function decodeDefinitions(blob: Uint8Array): Definition[] {
+  return JSON.parse(strFromU8(inflateSync(blob))) as Definition[];
 }
 
 export function splitSpaces(text: string): string[] {

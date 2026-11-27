@@ -4,12 +4,16 @@ import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-na
 import type { ResultGroup } from '../../engine';
 import { getEngine, useEngineVersion } from '../../services/engine';
 import { DefinitionSummary } from '../../ui/DefinitionView';
+import { NoDictionaryGate } from '../../ui/NoDictionaryGate';
 import { colors, common } from '../../ui/theme';
 
 export default function SearchScreen() {
   const [query, setQuery] = useState('');
   const version = useEngineVersion();
   const result = useMemo(() => getEngine().search(query), [query, version]);
+  const hasDictionary = useMemo(() => getEngine().listDictionaries().length > 0, [version]);
+
+  if (!hasDictionary) return <NoDictionaryGate />;
 
   return (
     <View style={common.screen}>

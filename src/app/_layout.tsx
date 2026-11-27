@@ -8,6 +8,7 @@ export default function RootLayout() {
       <Stack>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="entry" options={{ title: '', headerBackTitle: 'Back' }} />
+        <Stack.Screen name="credits" options={{ title: 'Credits', headerBackTitle: 'Settings' }} />
       </Stack>
     </>
   );

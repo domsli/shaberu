@@ -1,0 +1,56 @@
+# Builds the Bundled Dictionary from the pinned Jitendex release with the
+# engine's own importer, smoke-tests it, and publishes the database and its
+# manifest as GitHub release assets (ADR-0003). The app reads the latest
+# manifest from the `bundled-dictionary` release.
+name: Bundled Dictionary
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [scripts/bundled-dictionary.json]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+      - name: Build and smoke-test the Bundled Dictionary
+        run: npm run build:bundled
+
+      - name: Publish release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./scripts/bundled-dictionary.json').version")
+          TAG="bundled-dictionary-$VERSION"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Bundled Dictionary $VERSION" \
+              --notes "Jitendex $VERSION, built with the Shaberu importer. Data: JMdict (EDRDG, CC BY-SA), Jitendex (CC BY-SA 4.0), Tatoeba (CC BY 2.0 FR)."
+          fi
+          gh release upload "$TAG" "build-output/bundled-$VERSION.db.gz" build-output/manifest.json --clobber
+
+          # The app always reads the latest manifest from this fixed release.
+          if ! gh release view bundled-dictionary >/dev/null 2>&1; then
+            gh release create bundled-dictionary --title "Bundled Dictionary (latest manifest)" \
+              --notes "Holds manifest.json pointing at the latest Bundled Dictionary build." --latest=false
+          fi
+          gh release upload bundled-dictionary build-output/manifest.json --clobber
+
+      - name: Record sizes
+        run: |
+          node -e "
+            const m = require('./build-output/manifest.json');
+            const mb = (n) => (n / 1024 / 1024).toFixed(1) + ' MB';
+            console.log('| Version | On device | Download |\n|---|---|---|\n| ' + m.version + ' | ' + mb(m.size) + ' | ' + mb(m.compressedSize) + ' |');
+          " >> "$GITHUB_STEP_SUMMARY"

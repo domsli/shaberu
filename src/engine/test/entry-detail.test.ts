@@ -9,7 +9,12 @@ const jitendexLike = {
       tag: 'div',
       data: { content: 'sense' },
       content: [
-        { tag: 'span', data: { content: 'part-of-speech-info' }, title: 'noun', content: 'noun' },
+        {
+          tag: 'span',
+          data: { class: 'tag', code: 'n', content: 'part-of-speech-info' },
+          title: 'noun (common)',
+          content: 'noun',
+        },
         {
           tag: 'ul',
           data: { content: 'glossary' },
@@ -20,7 +25,10 @@ const jitendexLike = {
         },
         {
           tag: 'div',
-          data: { content: 'example-sentence' },
+          data: { content: 'extra-info' },
+          content: {
+          tag: 'div',
+          data: { class: 'extra-box', content: 'example-sentence' },
           content: [
             {
               tag: 'div',
@@ -29,6 +37,7 @@ const jitendexLike = {
             },
             { tag: 'div', lang: 'en', content: 'I am fond of whiskers.' },
           ],
+          },
         },
         { tag: 'img', path: 'img/cat.svg', width: 2, height: 2, sizeUnits: 'em' },
       ],
@@ -109,5 +118,9 @@ describe('Reverse Search over structured content', () => {
 
   it('indexes example sentences too', async () => {
     expect(keys((await engine()).search('whiskers').groups)).toEqual(['猫【ねこ】']);
+  });
+
+  it('does not treat tag badges as meanings', async () => {
+    expect(keys((await engine()).search('noun').groups)).toEqual([]);
   });
 });

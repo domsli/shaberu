@@ -197,8 +197,7 @@ function renderInline(node: StructuredContent, ctx: Ctx, key: string): ReactNode
 }
 
 function isBadge(node: StructuredContentElement): boolean {
-  const content = node.data?.content;
-  return node.data?.class === 'tag' || (typeof content === 'string' && content.endsWith('-info'));
+  return node.data?.class === 'tag';
 }
 
 function fontSize(value: unknown): number | undefined {

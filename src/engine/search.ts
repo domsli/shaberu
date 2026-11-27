@@ -23,6 +23,8 @@ export interface Candidate {
   reading: string;
   tier: number;
   score: number;
+  /** Earliest position of a whole-meaning match within the Entry (0 when not applicable). */
+  position: number;
   /** Lower sorts first. Null when no Dictionary has frequency data for it. */
   frequencyRank: number | null;
   frequencies: Frequency[];
@@ -43,10 +45,13 @@ export class CandidateSet {
         reading: m.reading,
         tier,
         score: m.score,
+        position: m.position ?? 0,
         frequencyRank: null,
         frequencies: [],
       });
     } else {
+      if (tier < existing.tier) existing.position = m.position ?? 0;
+      else if (tier === existing.tier) existing.position = Math.min(existing.position, m.position ?? 0);
       existing.tier = Math.min(existing.tier, tier);
       existing.score = Math.max(existing.score, m.score);
     }
@@ -91,7 +96,10 @@ export function attachFrequencies(candidates: Candidate[], dictionaries: Install
   }
 }
 
-/** Tier first; then more frequent; then the Dictionary's own popularity score; then shorter. */
+/**
+ * Tier first; then more frequent; then an earlier whole meaning; then the
+ * Dictionary's own popularity score; then shorter.
+ */
 export function compareCandidates(a: Candidate, b: Candidate): number {
   if (a.tier !== b.tier) return a.tier - b.tier;
   if (a.frequencyRank !== b.frequencyRank) {
@@ -99,6 +107,7 @@ export function compareCandidates(a: Candidate, b: Candidate): number {
     if (b.frequencyRank === null) return -1;
     return a.frequencyRank - b.frequencyRank;
   }
+  if (a.position !== b.position) return a.position - b.position;
   if (a.score !== b.score) return b.score - a.score;
   if (a.expression.length !== b.expression.length) return a.expression.length - b.expression.length;
   return a.expression < b.expression ? -1 : a.expression > b.expression ? 1 : 0;
@@ -123,8 +132,16 @@ export function collectEnglishCandidates(query: string, dictionaries: InstalledD
   return set;
 }
 
-/** Collects Japanese search candidates for a Query across all Dictionaries. */
-export function collectJapaneseCandidates(query: string, dictionaries: InstalledDictionary[]): CandidateSet {
+/**
+ * Collects Japanese search candidates for a Query across all Dictionaries.
+ * Middle-of-word matching (a full scan) is skipped once the better tiers
+ * already hold `limit` results, since middle-of-word matches rank after them.
+ */
+export function collectJapaneseCandidates(
+  query: string,
+  dictionaries: InstalledDictionary[],
+  limit: number,
+): CandidateSet {
   const q = toHiragana(query);
   const set = new CandidateSet();
   // Deinflect the hiragana form; transforms are written in hiragana, and
@@ -147,7 +164,11 @@ export function collectJapaneseCandidates(query: string, dictionaries: Installed
       if (forms.some((f) => rulesMatch(f, rules))) set.add(m, Tier.Deinflected);
     }
     for (const m of d.reader.findStartingWith(q)) set.add(m, Tier.StartsWith);
-    for (const m of d.reader.findContaining(q)) set.add(m, Tier.Middle);
+  }
+  if (set.size < limit) {
+    for (const d of dictionaries) {
+      for (const m of d.reader.findContaining(q)) set.add(m, Tier.Middle);
+    }
   }
   return set;
 }

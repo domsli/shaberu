@@ -1,5 +1,5 @@
-import { DictionaryReader } from './dictionary-db';
-import { importDictionaryInto } from './importer';
+import { DICTIONARY_SCHEMA_VERSION, DictionaryReader, readDictionaryMeta } from './dictionary-db';
+import { importDictionaryInto, InvalidDictionaryError } from './importer';
 import { containsJapanese } from './kana';
 import {
   attachFrequencies,
@@ -14,6 +14,7 @@ import type { DictionaryInfo, ImportOptions, ResultGroup, SearchResult } from '.
 
 export * from './types';
 export { InvalidDictionaryError } from './importer';
+export { DICTIONARY_SCHEMA_VERSION } from './dictionary-db';
 export { structuredContentText, definitionText } from './definition-text';
 export type { SqlDatabase, SqlDriver, SqlParams, SqlRow, SqlStatement, SqlValue } from './sql';
 
@@ -28,6 +29,15 @@ export interface EngineOptions {
 export interface Engine {
   /** Imports a Yomitan dictionary zip as a new Dictionary with the lowest priority. */
   importDictionary(zip: Uint8Array, options?: ImportOptions): Promise<DictionaryInfo>;
+  /**
+   * Registers a prebuilt Dictionary database file that is already in the
+   * driver's directory (the downloaded Bundled Dictionary). Throws
+   * InvalidDictionaryError, and deletes the file, if it is not a Dictionary
+   * database this engine can read.
+   */
+  installDictionaryFile(fileName: string, options: { bundledVersion: string }): DictionaryInfo;
+  /** The installed Bundled Dictionary, or null. */
+  getBundledDictionary(): DictionaryInfo | null;
   /** Installed Dictionaries in priority order. */
   listDictionaries(): DictionaryInfo[];
   /** Deletes a Dictionary and all its Entries. */
@@ -64,6 +74,31 @@ interface DictionaryRow {
   bundled_version: string | null;
 }
 
+/**
+ * Builds a Dictionary database file from a Yomitan zip with the same importer
+ * `importDictionary` uses. CI uses this to build the Bundled Dictionary.
+ * On failure the file is deleted and the error rethrown.
+ */
+export async function buildDictionaryFile(
+  driver: SqlDriver,
+  fileName: string,
+  zip: Uint8Array,
+  options?: ImportOptions,
+): Promise<{ title: string; revision: string }> {
+  driver.delete(fileName);
+  const db = driver.open(fileName);
+  let result: { title: string; revision: string };
+  try {
+    result = await importDictionaryInto(db, zip, options);
+  } catch (e) {
+    db.close();
+    driver.delete(fileName);
+    throw e;
+  }
+  db.close();
+  return result;
+}
+
 function newId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
@@ -88,6 +123,14 @@ export function createEngine({ driver }: EngineOptions): Engine {
       readers.set(r.id, rd);
     }
     return rd;
+  }
+
+  function nextPriority(): number {
+    return (main.get<{ p: number | null }>('SELECT MAX(priority) AS p FROM dictionaries')?.p ?? -1) + 1;
+  }
+
+  function info(id: string): DictionaryInfo {
+    return rows().map(toInfo).find((d) => d.id === id)!;
   }
 
   function installed(): InstalledDictionary[] {
@@ -115,25 +158,41 @@ export function createEngine({ driver }: EngineOptions): Engine {
     async importDictionary(zip, options) {
       const id = newId();
       const file = `dictionary-${id}.db`;
-      const db = driver.open(file);
+      const { title, revision } = await buildDictionaryFile(driver, file, zip, options);
+      main.run('INSERT INTO dictionaries (id, file, title, revision, priority) VALUES (?, ?, ?, ?, ?)', [
+        id,
+        file,
+        title,
+        revision,
+        nextPriority(),
+      ]);
+      return info(id);
+    },
+
+    installDictionaryFile(fileName, { bundledVersion }) {
+      const db = driver.open(fileName);
+      let meta;
       try {
-        const { title, revision } = await importDictionaryInto(db, zip, options);
-        const priority = (main.get<{ p: number | null }>('SELECT MAX(priority) AS p FROM dictionaries')?.p ?? -1) + 1;
-        main.run('INSERT INTO dictionaries (id, file, title, revision, priority) VALUES (?, ?, ?, ?, ?)', [
-          id,
-          file,
-          title,
-          revision,
-          priority,
-        ]);
-        readers.set(id, new DictionaryReader(db));
-        const info = this.listDictionaries().find((d) => d.id === id)!;
-        return info;
-      } catch (e) {
-        db.close();
-        driver.delete(file);
-        throw e;
+        meta = readDictionaryMeta(db);
+      } catch {
+        meta = null;
       }
+      if (!meta || meta.schemaVersion !== DICTIONARY_SCHEMA_VERSION || !meta.title) {
+        db.close();
+        driver.delete(fileName);
+        throw new InvalidDictionaryError('The downloaded file is not a Dictionary this version of the app can read.');
+      }
+      const id = newId();
+      main.run(
+        'INSERT INTO dictionaries (id, file, title, revision, priority, bundled_version) VALUES (?, ?, ?, ?, ?, ?)',
+        [id, fileName, meta.title, meta.revision, nextPriority(), bundledVersion],
+      );
+      readers.set(id, new DictionaryReader(db));
+      return info(id);
+    },
+
+    getBundledDictionary() {
+      return rows().map(toInfo).find((d) => d.bundledVersion !== null) ?? null;
     },
 
     listDictionaries() {
@@ -168,8 +227,11 @@ export function createEngine({ driver }: EngineOptions): Engine {
       const kind = containsJapanese(q) ? 'japanese' : 'english';
       if (q.length === 0) return { kind, groups: [] };
       const dictionaries = installed();
-      const collect = kind === 'japanese' ? collectJapaneseCandidates : collectEnglishCandidates;
-      const candidates = collect(q, dictionaries).values();
+      const candidates = (
+        kind === 'japanese'
+          ? collectJapaneseCandidates(q, dictionaries, RESULT_LIMIT)
+          : collectEnglishCandidates(q, dictionaries)
+      ).values();
       attachFrequencies(candidates, dictionaries);
       candidates.sort(compareCandidates);
       return { kind, groups: buildGroups(candidates.slice(0, RESULT_LIMIT)) };
@@ -177,7 +239,15 @@ export function createEngine({ driver }: EngineOptions): Engine {
 
     getEntry(expression, reading) {
       const dictionaries = installed();
-      const candidate: Candidate = { expression, reading, tier: 0, score: 0, frequencyRank: null, frequencies: [] };
+      const candidate: Candidate = {
+        expression,
+        reading,
+        tier: 0,
+        score: 0,
+        position: 0,
+        frequencyRank: null,
+        frequencies: [],
+      };
       attachFrequencies([candidate], dictionaries);
       const [group] = buildGroups([candidate]);
       return group.dictionaries.length > 0 ? group : null;
