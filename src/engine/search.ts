@@ -1,4 +1,5 @@
-import type { DictionaryReader, TermMatch } from './dictionary-db';
+import { deinflect, rulesMatch } from './deinflection';
+import { splitSpaces, type DictionaryReader, type TermMatch } from './dictionary-db';
 import { toHiragana } from './kana';
 import type { Frequency } from './types';
 
@@ -106,8 +107,25 @@ export function compareCandidates(a: Candidate, b: Candidate): number {
 export function collectJapaneseCandidates(query: string, dictionaries: InstalledDictionary[]): CandidateSet {
   const q = toHiragana(query);
   const set = new CandidateSet();
+  // Deinflect the hiragana form; transforms are written in hiragana, and
+  // kanji in the Query pass through unchanged.
+  const deinflections = new Map<string, ReturnType<typeof deinflect>>();
+  for (const d of deinflect(q)) {
+    if (d.text.length === 0 || d.text === q) continue;
+    const list = deinflections.get(d.text) ?? [];
+    list.push(d);
+    deinflections.set(d.text, list);
+  }
   for (const d of dictionaries) {
     for (const m of d.reader.findExact([q])) set.add(m, Tier.Exact);
+    for (const m of d.reader.findExact([...deinflections.keys()])) {
+      const rules = splitSpaces(m.rules);
+      const forms = [
+        ...(deinflections.get(toHiragana(m.expression)) ?? []),
+        ...(deinflections.get(toHiragana(m.reading)) ?? []),
+      ];
+      if (forms.some((f) => rulesMatch(f, rules))) set.add(m, Tier.Deinflected);
+    }
     for (const m of d.reader.findStartingWith(q)) set.add(m, Tier.StartsWith);
     for (const m of d.reader.findContaining(q)) set.add(m, Tier.Middle);
   }

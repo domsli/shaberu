@@ -26,3 +26,7 @@ iOS builds go through EAS (development happens on Windows):
 npx eas-cli@latest build --profile development --platform ios
 npx expo start --dev-client
 ```
+
+## Attribution
+
+`src/engine/deinflection/` is ported from [Yomitan](https://github.com/yomidevs/yomitan)'s Japanese language transforms and transformer engine (GPL-3.0-or-later, © Yomitan Authors). Each ported file names its upstream source and commit.
