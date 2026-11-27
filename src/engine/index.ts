@@ -1,7 +1,9 @@
 import { DictionaryReader } from './dictionary-db';
 import { importDictionaryInto } from './importer';
+import { containsJapanese } from './kana';
 import {
   attachFrequencies,
+  collectEnglishCandidates,
   collectJapaneseCandidates,
   compareCandidates,
   type Candidate,
@@ -126,12 +128,15 @@ export function createEngine({ driver }: EngineOptions): Engine {
 
     search(query) {
       const q = query.trim();
-      if (q.length === 0) return { kind: 'japanese', groups: [] };
+      // Any kana or kanji makes a Japanese search; Latin text is always English.
+      const kind = containsJapanese(q) ? 'japanese' : 'english';
+      if (q.length === 0) return { kind, groups: [] };
       const dictionaries = installed();
-      const candidates = collectJapaneseCandidates(q, dictionaries).values();
+      const collect = kind === 'japanese' ? collectJapaneseCandidates : collectEnglishCandidates;
+      const candidates = collect(q, dictionaries).values();
       attachFrequencies(candidates, dictionaries);
       candidates.sort(compareCandidates);
-      return { kind: 'japanese', groups: buildGroups(candidates.slice(0, RESULT_LIMIT)) };
+      return { kind, groups: buildGroups(candidates.slice(0, RESULT_LIMIT)) };
     },
 
     close() {

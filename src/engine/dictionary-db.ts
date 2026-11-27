@@ -25,6 +25,10 @@ export function createDictionarySchema(db: SqlDatabase): void {
     );
     CREATE TABLE tags (name TEXT PRIMARY KEY, category TEXT NOT NULL, sort_order INTEGER NOT NULL, notes TEXT NOT NULL);
     CREATE TABLE frequencies (expression TEXT NOT NULL, reading TEXT, value REAL NOT NULL, display TEXT NOT NULL);
+    -- Reverse Search: the plain text of each term's definitions (rowid = terms.id),
+    -- and each individual meaning, normalised, for whole-meaning ranking.
+    CREATE VIRTUAL TABLE glossary_fts USING fts5(text, content='', tokenize='unicode61');
+    CREATE TABLE meanings (term_id INTEGER NOT NULL, text TEXT NOT NULL);
   `);
 }
 
@@ -35,6 +39,7 @@ export function createDictionaryIndexes(db: SqlDatabase): void {
     CREATE INDEX terms_reading_h ON terms(reading_h);
     CREATE INDEX terms_key ON terms(expression, reading);
     CREATE INDEX frequencies_expression ON frequencies(expression);
+    CREATE INDEX meanings_text ON meanings(text);
   `);
 }
 
@@ -131,6 +136,25 @@ export class DictionaryReader {
        WHERE instr(expression_h, ?) > 1 OR instr(reading_h, ?) > 1
        ORDER BY score DESC LIMIT ${CANDIDATE_LIMIT}`,
       [text, text],
+    );
+  }
+
+  /** Entries with a meaning equal to this normalised meaning. */
+  findByMeaning(meaning: string): TermMatch[] {
+    return this.db.all<TermMatch>(
+      `SELECT DISTINCT t.expression, t.reading, t.score FROM meanings m JOIN terms t ON t.id = m.term_id
+       WHERE m.text = ? LIMIT ${CANDIDATE_LIMIT}`,
+      [meaning],
+    );
+  }
+
+  /** Entries whose definition text matches an FTS5 expression, best matches first. */
+  findByDefinitionText(match: string): TermMatch[] {
+    return this.db.all<TermMatch>(
+      `SELECT t.expression, t.reading, t.score FROM
+         (SELECT rowid AS id FROM glossary_fts WHERE glossary_fts MATCH ? ORDER BY rank LIMIT ${CANDIDATE_LIMIT}) f
+       JOIN terms t ON t.id = f.id`,
+      [match],
     );
   }
 

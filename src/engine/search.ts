@@ -1,5 +1,6 @@
 import { deinflect, rulesMatch } from './deinflection';
 import { splitSpaces, type DictionaryReader, type TermMatch } from './dictionary-db';
+import { ftsPhrase, normaliseMeaning } from './definition-text';
 import { toHiragana } from './kana';
 import type { Frequency } from './types';
 
@@ -101,6 +102,25 @@ export function compareCandidates(a: Candidate, b: Candidate): number {
   if (a.score !== b.score) return b.score - a.score;
   if (a.expression.length !== b.expression.length) return a.expression.length - b.expression.length;
   return a.expression < b.expression ? -1 : a.expression > b.expression ? 1 : 0;
+}
+
+/** Reverse Search ranking tiers, best first. */
+export const enum EnglishTier {
+  WholeMeaning = 1,
+  Mentions = 2,
+}
+
+/** Collects Reverse Search candidates for an English Query across all Dictionaries. */
+export function collectEnglishCandidates(query: string, dictionaries: InstalledDictionary[]): CandidateSet {
+  const set = new CandidateSet();
+  const phrase = ftsPhrase(query);
+  if (!phrase) return set;
+  const meaning = normaliseMeaning(query);
+  for (const d of dictionaries) {
+    if (meaning.length > 0) for (const m of d.reader.findByMeaning(meaning)) set.add(m, EnglishTier.WholeMeaning);
+    for (const m of d.reader.findByDefinitionText(phrase)) set.add(m, EnglishTier.Mentions);
+  }
+  return set;
 }
 
 /** Collects Japanese search candidates for a Query across all Dictionaries. */

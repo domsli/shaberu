@@ -4,6 +4,7 @@ import {
   createDictionarySchema,
   DICTIONARY_SCHEMA_VERSION,
 } from './dictionary-db';
+import { definitionText, meaningsOf } from './definition-text';
 import { toHiragana } from './kana';
 import type { SqlDatabase } from './sql';
 import type { Definition, ImportOptions } from './types';
@@ -179,9 +180,12 @@ export async function importDictionaryInto(
     insertTag.finalize();
 
     const insertTerm = db.prepare(
-      `INSERT INTO terms (expression, reading, expression_h, reading_h, definition_tags, rules, score, glossary, sequence, term_tags)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO terms (id, expression, reading, expression_h, reading_h, definition_tags, rules, score, glossary, sequence, term_tags)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
+    const insertText = db.prepare('INSERT INTO glossary_fts (rowid, text) VALUES (?, ?)');
+    const insertMeaning = db.prepare('INSERT INTO meanings (term_id, text) VALUES (?, ?)');
+    let termId = 0;
     for (const bank of termBanks) {
       for (const row of readBank(zip, bank)) {
         if (!Array.isArray(row) || typeof row[0] !== 'string') {
@@ -191,7 +195,9 @@ export async function importDictionaryInto(
         const reading = typeof row[1] === 'string' && row[1].length > 0 ? row[1] : expression;
         const glossaryItems = index.format === 1 ? row.slice(5) : Array.isArray(row[5]) ? row[5] : [];
         const definitions = glossaryItems.map(normaliseDefinition).filter((d): d is Definition => d !== null);
+        termId++;
         insertTerm.run([
+          termId,
           expression,
           reading,
           toHiragana(expression),
@@ -203,10 +209,15 @@ export async function importDictionaryInto(
           index.format === 1 ? 0 : Number(row[6]) || 0,
           index.format === 1 ? '' : typeof row[7] === 'string' ? row[7] : '',
         ]);
+        const text = definitions.map(definitionText).join('\n');
+        if (text.length > 0) insertText.run([termId, text]);
+        for (const m of meaningsOf(text)) insertMeaning.run([termId, m]);
       }
       await step('Importing terms');
     }
     insertTerm.finalize();
+    insertText.finalize();
+    insertMeaning.finalize();
 
     const insertFrequency = db.prepare(
       'INSERT INTO frequencies (expression, reading, value, display) VALUES (?, ?, ?, ?)',
