@@ -1,0 +1,77 @@
+/** A Yomitan structured-content node, stored as-is. */
+export type StructuredContent = string | StructuredContent[] | StructuredContentElement;
+
+export interface StructuredContentElement {
+  tag: string;
+  content?: StructuredContent;
+  data?: Record<string, string>;
+  style?: Record<string, string | number>;
+  lang?: string;
+  href?: string;
+  path?: string;
+  title?: string;
+  alt?: string;
+  [key: string]: unknown;
+}
+
+/** One definition of an Entry. */
+export type Definition =
+  | { type: 'text'; text: string }
+  | { type: 'structured-content'; content: StructuredContent }
+  | ({ type: 'image'; path: string } & Record<string, unknown>);
+
+export interface Tag {
+  name: string;
+  category: string;
+  notes: string;
+  order: number;
+}
+
+export interface DictionaryInfo {
+  id: string;
+  title: string;
+  revision: string;
+  /** Position in the user's priority order; 0 is the highest priority. */
+  priority: number;
+  /** Set when this Dictionary is the Bundled Dictionary. */
+  bundledVersion: string | null;
+}
+
+/** One Entry from one Dictionary, within a grouped result. */
+export interface EntryDefinitions {
+  definitions: Definition[];
+  definitionTags: Tag[];
+  termTags: Tag[];
+  rules: string[];
+}
+
+export interface DictionaryDefinitions {
+  dictionaryId: string;
+  dictionaryTitle: string;
+  entries: EntryDefinitions[];
+}
+
+/** All Entries sharing an Expression + Reading, across Dictionaries. */
+export interface ResultGroup {
+  expression: string;
+  reading: string;
+  /** Definitions stacked in the user's Dictionary priority order. */
+  dictionaries: DictionaryDefinitions[];
+}
+
+export type QueryKind = 'japanese' | 'english';
+
+export interface SearchResult {
+  kind: QueryKind;
+  groups: ResultGroup[];
+}
+
+export interface ImportProgress {
+  /** 0..1 */
+  fraction: number;
+  stage: string;
+}
+
+export interface ImportOptions {
+  onProgress?: (progress: ImportProgress) => void;
+}

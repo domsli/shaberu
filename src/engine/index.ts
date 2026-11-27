@@ -1,0 +1,139 @@
+import { DictionaryReader } from './dictionary-db';
+import { importDictionaryInto } from './importer';
+import { toHiragana } from './kana';
+import type { SqlDatabase, SqlDriver } from './sql';
+import type { DictionaryInfo, ImportOptions, ResultGroup, SearchResult } from './types';
+
+export * from './types';
+export { InvalidDictionaryError } from './importer';
+export type { SqlDatabase, SqlDriver, SqlParams, SqlRow, SqlStatement, SqlValue } from './sql';
+
+const MAIN_DATABASE = 'shaberu.db';
+
+export interface EngineOptions {
+  driver: SqlDriver;
+}
+
+export interface Engine {
+  /** Imports a Yomitan dictionary zip as a new Dictionary with the lowest priority. */
+  importDictionary(zip: Uint8Array, options?: ImportOptions): Promise<DictionaryInfo>;
+  /** Installed Dictionaries in priority order. */
+  listDictionaries(): DictionaryInfo[];
+  search(query: string): SearchResult;
+  close(): void;
+}
+
+function createMainSchema(db: SqlDatabase): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS dictionaries (
+      id TEXT PRIMARY KEY,
+      file TEXT NOT NULL,
+      title TEXT NOT NULL,
+      revision TEXT NOT NULL,
+      priority INTEGER NOT NULL,
+      bundled_version TEXT
+    );
+  `);
+}
+
+interface DictionaryRow {
+  id: string;
+  file: string;
+  title: string;
+  revision: string;
+  priority: number;
+  bundled_version: string | null;
+}
+
+function newId(): string {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+export function createEngine({ driver }: EngineOptions): Engine {
+  const main = driver.open(MAIN_DATABASE);
+  createMainSchema(main);
+  const readers = new Map<string, DictionaryReader>();
+
+  function rows(): DictionaryRow[] {
+    return main.all<DictionaryRow>('SELECT * FROM dictionaries ORDER BY priority, id');
+  }
+
+  function toInfo(r: DictionaryRow, index: number): DictionaryInfo {
+    return { id: r.id, title: r.title, revision: r.revision, priority: index, bundledVersion: r.bundled_version };
+  }
+
+  function reader(r: DictionaryRow): DictionaryReader {
+    let rd = readers.get(r.id);
+    if (!rd) {
+      rd = new DictionaryReader(driver.open(r.file));
+      readers.set(r.id, rd);
+    }
+    return rd;
+  }
+
+  function buildGroups(keys: { expression: string; reading: string }[]): ResultGroup[] {
+    const dicts = rows();
+    return keys.map(({ expression, reading }) => ({
+      expression,
+      reading,
+      dictionaries: dicts
+        .map((d) => ({ dictionaryId: d.id, dictionaryTitle: d.title, entries: reader(d).getEntries(expression, reading) }))
+        .filter((d) => d.entries.length > 0),
+    }));
+  }
+
+  return {
+    async importDictionary(zip, options) {
+      const id = newId();
+      const file = `dictionary-${id}.db`;
+      const db = driver.open(file);
+      try {
+        const { title, revision } = await importDictionaryInto(db, zip, options);
+        const priority = (main.get<{ p: number | null }>('SELECT MAX(priority) AS p FROM dictionaries')?.p ?? -1) + 1;
+        main.run('INSERT INTO dictionaries (id, file, title, revision, priority) VALUES (?, ?, ?, ?, ?)', [
+          id,
+          file,
+          title,
+          revision,
+          priority,
+        ]);
+        readers.set(id, new DictionaryReader(db));
+        const info = this.listDictionaries().find((d) => d.id === id)!;
+        return info;
+      } catch (e) {
+        db.close();
+        driver.delete(file);
+        throw e;
+      }
+    },
+
+    listDictionaries() {
+      return rows().map(toInfo);
+    },
+
+    search(query) {
+      const q = toHiragana(query.trim());
+      if (q.length === 0) return { kind: 'japanese', groups: [] };
+      const seen = new Set<string>();
+      const keys: { expression: string; reading: string }[] = [];
+      for (const d of rows()) {
+        for (const m of reader(d).findExact([q])) {
+          const k = `${m.expression}\u0000${m.reading}`;
+          if (!seen.has(k)) {
+            seen.add(k);
+            keys.push(m);
+          }
+        }
+      }
+      return { kind: 'japanese', groups: buildGroups(keys) };
+    },
+
+    close() {
+      for (const r of readers.values()) r.db.close();
+      readers.clear();
+      main.close();
+    },
+  };
+}
+
+
