@@ -97,3 +97,11 @@ export interface ImportProgress {
 export interface ImportOptions {
   onProgress?: (progress: ImportProgress) => void;
 }
+
+/** An Entry the user opened. */
+export interface HistoryItem {
+  expression: string;
+  reading: string;
+  /** Milliseconds since the epoch. */
+  openedAt: number;
+}

@@ -1,9 +1,9 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import * as WebBrowser from 'expo-web-browser';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { youglishUrl, type Tag } from '../engine';
-import { getEngine, useEngineVersion } from '../services/engine';
+import { getEngine, notifyEngineChanged, useEngineVersion } from '../services/engine';
 import { DefinitionView } from '../ui/DefinitionView';
 import { PitchAccentView } from '../ui/PitchAccentView';
 import { colors, common } from '../ui/theme';
@@ -14,6 +14,13 @@ export default function EntryScreen() {
   const reading = String(params.reading ?? expression);
   const version = useEngineVersion();
   const entry = useMemo(() => getEngine().getEntry(expression, reading), [expression, reading, version]);
+  const found = entry !== null;
+
+  useEffect(() => {
+    if (!found) return;
+    getEngine().recordHistory(expression, reading);
+    notifyEngineChanged();
+  }, [expression, reading, found]);
 
   if (!entry) {
     return (

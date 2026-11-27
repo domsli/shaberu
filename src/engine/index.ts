@@ -10,7 +10,8 @@ import {
   type InstalledDictionary,
 } from './search';
 import type { SqlDatabase, SqlDriver } from './sql';
-import type { DictionaryInfo, ImportOptions, ResultGroup, SearchResult } from './types';
+import { createUserDataSchema, History } from './user-data';
+import type { DictionaryInfo, HistoryItem, ImportOptions, ResultGroup, SearchResult } from './types';
 
 export * from './types';
 export { InvalidDictionaryError } from './importer';
@@ -50,6 +51,11 @@ export interface Engine {
   getEntry(expression: string, reading: string): ResultGroup | null;
   /** The bytes of an image from a Dictionary, or null. */
   getMedia(dictionaryId: string, path: string): Uint8Array | null;
+  /** Records that the user opened this Entry, moving it to the top of History. */
+  recordHistory(expression: string, reading: string): void;
+  /** History, newest first. */
+  listHistory(): HistoryItem[];
+  clearHistory(): void;
   close(): void;
 }
 
@@ -107,6 +113,8 @@ function newId(): string {
 export function createEngine({ driver }: EngineOptions): Engine {
   const main = driver.open(MAIN_DATABASE);
   createMainSchema(main);
+  createUserDataSchema(main);
+  const history = new History(main);
   const readers = new Map<string, DictionaryReader>();
 
   function rows(): DictionaryRow[] {
@@ -258,6 +266,10 @@ export function createEngine({ driver }: EngineOptions): Engine {
       const row = rows().find((r) => r.id === dictionaryId);
       return row ? reader(row).getMedia(path) : null;
     },
+
+    recordHistory: (expression, reading) => history.record(expression, reading),
+    listHistory: () => history.list(),
+    clearHistory: () => history.clear(),
 
     close() {
       for (const r of readers.values()) r.db.close();
