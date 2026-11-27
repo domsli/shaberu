@@ -15,6 +15,7 @@ import type { DictionaryInfo, ImportOptions, ResultGroup, SearchResult } from '.
 export * from './types';
 export { InvalidDictionaryError } from './importer';
 export { DICTIONARY_SCHEMA_VERSION } from './dictionary-db';
+export { youglishUrl } from './youglish';
 export { structuredContentText, definitionText } from './definition-text';
 export type { SqlDatabase, SqlDriver, SqlParams, SqlRow, SqlStatement, SqlValue } from './sql';
 

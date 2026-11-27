@@ -1,7 +1,8 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import type { Tag } from '../engine';
+import * as WebBrowser from 'expo-web-browser';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { youglishUrl, type Tag } from '../engine';
 import { getEngine, useEngineVersion } from '../services/engine';
 import { DefinitionView } from '../ui/DefinitionView';
 import { PitchAccentView } from '../ui/PitchAccentView';
@@ -38,6 +39,16 @@ export default function EntryScreen() {
       </View>
 
       <PitchAccentView pitches={entry.pitches} />
+
+      <View style={styles.actions}>
+        <Pressable
+          style={[common.secondaryButton, styles.action]}
+          accessibilityRole="link"
+          onPress={() => WebBrowser.openBrowserAsync(youglishUrl(entry.expression))}
+        >
+          <Text style={common.secondaryButtonText}>Hear it on YouGlish</Text>
+        </Pressable>
+      </View>
 
       {entry.frequencies.length > 0 && (
         <View style={styles.tags}>
@@ -82,6 +93,8 @@ function Tags({ tags }: { tags: Tag[] }) {
 const styles = StyleSheet.create({
   content: { padding: 16, gap: 14, paddingBottom: 48 },
   header: { gap: 2 },
+  actions: { flexDirection: 'row', gap: 8 },
+  action: { flex: 1 },
   expression: { fontSize: 34, color: colors.text },
   reading: { fontSize: 18, color: colors.muted },
   dictionary: { gap: 8 },
