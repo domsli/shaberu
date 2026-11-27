@@ -19,6 +19,7 @@ interface DictionaryIndex {
   title: string;
   revision: string;
   format: number;
+  frequencyMode: string | null;
 }
 
 const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -32,26 +33,37 @@ function listZipEntries(zip: Uint8Array): string[] {
         return false;
       },
     });
-  } catch (e) {
+  } catch {
     throw new InvalidDictionaryError('The file is not a valid zip archive.');
   }
   return names;
 }
 
 function readZipEntry(zip: Uint8Array, name: string): Uint8Array {
-  const out = unzipSync(zip, { filter: (file) => file.name === name });
+  let out: Record<string, Uint8Array>;
+  try {
+    out = unzipSync(zip, { filter: (file) => file.name === name });
+  } catch {
+    throw new InvalidDictionaryError(`${name} could not be decompressed.`);
+  }
   const data = out[name];
   if (!data) throw new InvalidDictionaryError(`Missing ${name} in the archive.`);
   return data;
 }
 
 function readJson(zip: Uint8Array, name: string): unknown {
+  const bytes = readZipEntry(zip, name);
   try {
-    return JSON.parse(strFromU8(readZipEntry(zip, name)));
-  } catch (e) {
-    if (e instanceof InvalidDictionaryError) throw e;
+    return JSON.parse(strFromU8(bytes));
+  } catch {
     throw new InvalidDictionaryError(`${name} is not valid JSON.`);
   }
+}
+
+function readBank(zip: Uint8Array, name: string): unknown[] {
+  const rows = readJson(zip, name);
+  if (!Array.isArray(rows)) throw new InvalidDictionaryError(`${name} is not a list.`);
+  return rows;
 }
 
 function bankFiles(names: string[], prefix: string): string[] {
@@ -73,7 +85,8 @@ function parseIndex(value: unknown): DictionaryIndex {
   if (format !== 1 && format !== 2 && format !== 3) {
     throw new InvalidDictionaryError(`Unsupported Yomitan dictionary format: ${String(v.format ?? v.version)}.`);
   }
-  return { title: v.title, revision: String(v.revision ?? ''), format };
+  const frequencyMode = typeof v.frequencyMode === 'string' ? v.frequencyMode : null;
+  return { title: v.title, revision: String(v.revision ?? ''), format, frequencyMode };
 }
 
 function normaliseDefinition(item: unknown): Definition | null {
@@ -86,6 +99,32 @@ function normaliseDefinition(item: unknown): Definition | null {
   }
   // Deinflection arrays ([uninflected, rules]) and unknown shapes are skipped.
   return null;
+}
+
+function parseFrequencyValue(v: unknown): { value: number; display: string } | null {
+  if (typeof v === 'number' && Number.isFinite(v)) return { value: v, display: String(v) };
+  if (typeof v === 'string') {
+    const value = parseFloat(v);
+    return Number.isFinite(value) ? { value, display: v } : null;
+  }
+  if (v && typeof v === 'object') {
+    const o = v as { value?: unknown; displayValue?: unknown };
+    if (typeof o.value === 'number' && Number.isFinite(o.value)) {
+      return { value: o.value, display: typeof o.displayValue === 'string' ? o.displayValue : String(o.value) };
+    }
+  }
+  return null;
+}
+
+/** Parses the data of a Yomitan `freq` term meta row. */
+function parseFrequency(data: unknown): { reading: string | null; value: number; display: string } | null {
+  if (data && typeof data === 'object' && 'frequency' in data) {
+    const o = data as { reading?: unknown; frequency: unknown };
+    const f = parseFrequencyValue(o.frequency);
+    return f && { reading: typeof o.reading === 'string' ? o.reading : null, ...f };
+  }
+  const f = parseFrequencyValue(data);
+  return f && { reading: null, ...f };
 }
 
 /**
@@ -105,10 +144,16 @@ export async function importDictionaryInto(
   if (!names.includes('index.json')) throw new InvalidDictionaryError('The archive has no index.json.');
   const index = parseIndex(readJson(zip, 'index.json'));
 
+  // Kanji banks and kanji meta banks are deliberately ignored.
   const termBanks = bankFiles(names, 'term_bank');
   const tagBanks = bankFiles(names, 'tag_bank');
-  const total = termBanks.length + tagBanks.length + 1;
+  const metaBanks = bankFiles(names, 'term_meta_bank');
+  const total = termBanks.length + tagBanks.length + metaBanks.length + 1;
   let done = 0;
+  const step = async (stage: string) => {
+    report(++done / total, stage);
+    await yieldToEventLoop();
+  };
 
   createDictionarySchema(db);
   db.exec('BEGIN');
@@ -118,20 +163,18 @@ export async function importDictionaryInto(
     insertMeta.run(['revision', index.revision]);
     insertMeta.run(['format', String(index.format)]);
     insertMeta.run(['schemaVersion', String(DICTIONARY_SCHEMA_VERSION)]);
+    if (index.frequencyMode) insertMeta.run(['frequencyMode', index.frequencyMode]);
     insertMeta.finalize();
 
     const insertTag = db.prepare(
       'INSERT OR REPLACE INTO tags (name, category, sort_order, notes) VALUES (?, ?, ?, ?)',
     );
     for (const bank of tagBanks) {
-      const rows = readJson(zip, bank);
-      if (!Array.isArray(rows)) throw new InvalidDictionaryError(`${bank} is not a list.`);
-      for (const row of rows) {
+      for (const row of readBank(zip, bank)) {
         if (!Array.isArray(row) || typeof row[0] !== 'string') continue;
         insertTag.run([row[0], String(row[1] ?? ''), Number(row[2] ?? 0), String(row[3] ?? '')]);
       }
-      report(++done / total, 'Importing tags');
-      await yieldToEventLoop();
+      await step('Importing tags');
     }
     insertTag.finalize();
 
@@ -140,9 +183,7 @@ export async function importDictionaryInto(
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const bank of termBanks) {
-      const rows = readJson(zip, bank);
-      if (!Array.isArray(rows)) throw new InvalidDictionaryError(`${bank} is not a list.`);
-      for (const row of rows) {
+      for (const row of readBank(zip, bank)) {
         if (!Array.isArray(row) || typeof row[0] !== 'string') {
           throw new InvalidDictionaryError(`${bank} contains a malformed term.`);
         }
@@ -163,10 +204,24 @@ export async function importDictionaryInto(
           index.format === 1 ? '' : typeof row[7] === 'string' ? row[7] : '',
         ]);
       }
-      report(++done / total, 'Importing terms');
-      await yieldToEventLoop();
+      await step('Importing terms');
     }
     insertTerm.finalize();
+
+    const insertFrequency = db.prepare(
+      'INSERT INTO frequencies (expression, reading, value, display) VALUES (?, ?, ?, ?)',
+    );
+    for (const bank of metaBanks) {
+      for (const row of readBank(zip, bank)) {
+        if (!Array.isArray(row) || typeof row[0] !== 'string') continue;
+        if (row[1] === 'freq') {
+          const f = parseFrequency(row[2]);
+          if (f) insertFrequency.run([row[0], f.reading, f.value, f.display]);
+        }
+      }
+      await step('Importing frequency data');
+    }
+    insertFrequency.finalize();
 
     createDictionaryIndexes(db);
     db.exec('COMMIT');

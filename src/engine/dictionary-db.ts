@@ -24,6 +24,7 @@ export function createDictionarySchema(db: SqlDatabase): void {
       term_tags TEXT NOT NULL
     );
     CREATE TABLE tags (name TEXT PRIMARY KEY, category TEXT NOT NULL, sort_order INTEGER NOT NULL, notes TEXT NOT NULL);
+    CREATE TABLE frequencies (expression TEXT NOT NULL, reading TEXT, value REAL NOT NULL, display TEXT NOT NULL);
   `);
 }
 
@@ -33,6 +34,7 @@ export function createDictionaryIndexes(db: SqlDatabase): void {
     CREATE INDEX terms_expression_h ON terms(expression_h);
     CREATE INDEX terms_reading_h ON terms(reading_h);
     CREATE INDEX terms_key ON terms(expression, reading);
+    CREATE INDEX frequencies_expression ON frequencies(expression);
   `);
 }
 
@@ -40,6 +42,8 @@ export interface DictionaryMeta {
   title: string;
   revision: string;
   schemaVersion: number;
+  /** Whether lower frequency values mean more frequent (Yomitan's default). */
+  rankBasedFrequency: boolean;
 }
 
 export function readDictionaryMeta(db: SqlDatabase): DictionaryMeta {
@@ -49,6 +53,7 @@ export function readDictionaryMeta(db: SqlDatabase): DictionaryMeta {
     title: map.get('title') ?? '',
     revision: map.get('revision') ?? '',
     schemaVersion: Number(map.get('schemaVersion') ?? 0),
+    rankBasedFrequency: map.get('frequencyMode') !== 'occurrence-based',
   };
 }
 
@@ -63,23 +68,88 @@ interface TermRecord {
   term_tags: string;
 }
 
+export interface TermMatch {
+  expression: string;
+  reading: string;
+  score: number;
+}
+
+export interface FrequencyRecord {
+  expression: string;
+  reading: string | null;
+  value: number;
+  display: string;
+}
+
+/** Beyond every other code point, so `q <= x < q + END` selects strings starting with q. */
+const PREFIX_END = '\u{10FFFF}';
+/** Upper bound on starts-with and middle-of-word candidates taken from one Dictionary. */
+export const CANDIDATE_LIMIT = 500;
+const BATCH = 400;
+
 /** Read access to one Dictionary's database file. */
 export class DictionaryReader {
   private tagCache: Map<string, Tag> | null = null;
+  private metaCache: DictionaryMeta | null = null;
 
   constructor(readonly db: SqlDatabase) {}
 
-  /** Expression/Reading keys of Entries whose Expression or Reading (hiragana form) equals one of `texts`. */
-  findExact(texts: string[]): { expression: string; reading: string; score: number }[] {
-    if (texts.length === 0) return [];
-    const marks = texts.map(() => '?').join(',');
-    return this.db.all(
-      `SELECT expression, reading, score FROM terms WHERE expression_h IN (${marks}) OR reading_h IN (${marks})`,
-      [...texts, ...texts],
+  get meta(): DictionaryMeta {
+    return (this.metaCache ??= readDictionaryMeta(this.db));
+  }
+
+  /** Entries whose Expression or Reading (hiragana form) equals one of `texts`. */
+  findExact(texts: string[]): (TermMatch & { rules: string })[] {
+    const out: (TermMatch & { rules: string })[] = [];
+    for (const batch of chunks(texts, BATCH)) {
+      const marks = batch.map(() => '?').join(',');
+      out.push(
+        ...this.db.all<TermMatch & { rules: string }>(
+          `SELECT expression, reading, score, rules FROM terms WHERE expression_h IN (${marks}) OR reading_h IN (${marks})`,
+          [...batch, ...batch],
+        ),
+      );
+    }
+    return out;
+  }
+
+  /** Entries whose Expression or Reading (hiragana form) starts with `text`, most popular first. */
+  findStartingWith(text: string): TermMatch[] {
+    const end = text + PREFIX_END;
+    return this.db.all<TermMatch>(
+      `SELECT expression, reading, score FROM terms
+       WHERE (expression_h >= ? AND expression_h < ?) OR (reading_h >= ? AND reading_h < ?)
+       ORDER BY score DESC LIMIT ${CANDIDATE_LIMIT}`,
+      [text, end, text, end],
     );
   }
 
-  /** All Entries with this Expression + Reading, in import order. */
+  /** Entries whose Expression or Reading (hiragana form) contains `text` after its first character. */
+  findContaining(text: string): TermMatch[] {
+    return this.db.all<TermMatch>(
+      `SELECT expression, reading, score FROM terms
+       WHERE instr(expression_h, ?) > 1 OR instr(reading_h, ?) > 1
+       ORDER BY score DESC LIMIT ${CANDIDATE_LIMIT}`,
+      [text, text],
+    );
+  }
+
+  /** Frequency records for any of these Expressions. */
+  findFrequencies(expressions: string[]): FrequencyRecord[] {
+    const out: FrequencyRecord[] = [];
+    for (const batch of chunks(expressions, BATCH)) {
+      const marks = batch.map(() => '?').join(',');
+      out.push(
+        ...this.db.all<FrequencyRecord>(
+          `SELECT expression, reading, value, display FROM frequencies WHERE expression IN (${marks})`,
+          batch,
+        ),
+      );
+    }
+    return out;
+  }
+
+  /** All Entries with this Expression + Reading. */
   getEntries(expression: string, reading: string): EntryDefinitions[] {
     const rows = this.db.all<TermRecord>(
       'SELECT * FROM terms WHERE expression = ? AND reading = ? ORDER BY score DESC, id',
@@ -110,4 +180,10 @@ export class DictionaryReader {
 
 export function splitSpaces(text: string): string[] {
   return text.split(/\s+/).filter((s) => s.length > 0);
+}
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
 }

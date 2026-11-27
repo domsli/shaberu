@@ -1,6 +1,12 @@
 import { DictionaryReader } from './dictionary-db';
 import { importDictionaryInto } from './importer';
-import { toHiragana } from './kana';
+import {
+  attachFrequencies,
+  collectJapaneseCandidates,
+  compareCandidates,
+  type Candidate,
+  type InstalledDictionary,
+} from './search';
 import type { SqlDatabase, SqlDriver } from './sql';
 import type { DictionaryInfo, ImportOptions, ResultGroup, SearchResult } from './types';
 
@@ -9,6 +15,8 @@ export { InvalidDictionaryError } from './importer';
 export type { SqlDatabase, SqlDriver, SqlParams, SqlRow, SqlStatement, SqlValue } from './sql';
 
 const MAIN_DATABASE = 'shaberu.db';
+/** The most grouped results a search returns. */
+export const RESULT_LIMIT = 100;
 
 export interface EngineOptions {
   driver: SqlDriver;
@@ -71,11 +79,16 @@ export function createEngine({ driver }: EngineOptions): Engine {
     return rd;
   }
 
-  function buildGroups(keys: { expression: string; reading: string }[]): ResultGroup[] {
+  function installed(): InstalledDictionary[] {
+    return rows().map((r) => ({ id: r.id, title: r.title, reader: reader(r) }));
+  }
+
+  function buildGroups(candidates: Candidate[]): ResultGroup[] {
     const dicts = rows();
-    return keys.map(({ expression, reading }) => ({
+    return candidates.map(({ expression, reading, frequencies }) => ({
       expression,
       reading,
+      frequencies,
       dictionaries: dicts
         .map((d) => ({ dictionaryId: d.id, dictionaryTitle: d.title, entries: reader(d).getEntries(expression, reading) }))
         .filter((d) => d.entries.length > 0),
@@ -112,20 +125,13 @@ export function createEngine({ driver }: EngineOptions): Engine {
     },
 
     search(query) {
-      const q = toHiragana(query.trim());
+      const q = query.trim();
       if (q.length === 0) return { kind: 'japanese', groups: [] };
-      const seen = new Set<string>();
-      const keys: { expression: string; reading: string }[] = [];
-      for (const d of rows()) {
-        for (const m of reader(d).findExact([q])) {
-          const k = `${m.expression}\u0000${m.reading}`;
-          if (!seen.has(k)) {
-            seen.add(k);
-            keys.push(m);
-          }
-        }
-      }
-      return { kind: 'japanese', groups: buildGroups(keys) };
+      const dictionaries = installed();
+      const candidates = collectJapaneseCandidates(q, dictionaries).values();
+      attachFrequencies(candidates, dictionaries);
+      candidates.sort(compareCandidates);
+      return { kind: 'japanese', groups: buildGroups(candidates.slice(0, RESULT_LIMIT)) };
     },
 
     close() {
@@ -135,5 +141,3 @@ export function createEngine({ driver }: EngineOptions): Engine {
     },
   };
 }
-
-

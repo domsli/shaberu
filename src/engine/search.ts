@@ -1,0 +1,115 @@
+import type { DictionaryReader, TermMatch } from './dictionary-db';
+import { toHiragana } from './kana';
+import type { Frequency } from './types';
+
+/** Japanese ranking tiers, best first. */
+export const enum Tier {
+  Exact = 1,
+  Deinflected = 2,
+  StartsWith = 3,
+  Middle = 4,
+}
+
+export interface InstalledDictionary {
+  id: string;
+  title: string;
+  reader: DictionaryReader;
+}
+
+export interface Candidate {
+  expression: string;
+  reading: string;
+  tier: number;
+  score: number;
+  /** Lower sorts first. Null when no Dictionary has frequency data for it. */
+  frequencyRank: number | null;
+  frequencies: Frequency[];
+}
+
+export const keyOf = (expression: string, reading: string) => `${expression}\u0000${reading}`;
+
+/** Collects candidates, keeping the best tier and highest score per Expression + Reading. */
+export class CandidateSet {
+  private map = new Map<string, Candidate>();
+
+  add(m: TermMatch, tier: number): void {
+    const key = keyOf(m.expression, m.reading);
+    const existing = this.map.get(key);
+    if (!existing) {
+      this.map.set(key, {
+        expression: m.expression,
+        reading: m.reading,
+        tier,
+        score: m.score,
+        frequencyRank: null,
+        frequencies: [],
+      });
+    } else {
+      existing.tier = Math.min(existing.tier, tier);
+      existing.score = Math.max(existing.score, m.score);
+    }
+  }
+
+  get size(): number {
+    return this.map.size;
+  }
+
+  values(): Candidate[] {
+    return [...this.map.values()];
+  }
+}
+
+/**
+ * Attaches frequency data from every Dictionary (in priority order) to the
+ * candidates. The frequency used for ranking is the one from the
+ * highest-priority Dictionary that has data for the Expression + Reading.
+ */
+export function attachFrequencies(candidates: Candidate[], dictionaries: InstalledDictionary[]): void {
+  if (candidates.length === 0) return;
+  const byExpression = new Map<string, Candidate[]>();
+  for (const c of candidates) {
+    const list = byExpression.get(c.expression) ?? [];
+    list.push(c);
+    byExpression.set(c.expression, list);
+  }
+  const expressions = [...byExpression.keys()];
+  for (const d of dictionaries) {
+    const records = d.reader.findFrequencies(expressions);
+    if (records.length === 0) continue;
+    const rankBased = d.reader.meta.rankBasedFrequency;
+    for (const r of records) {
+      for (const c of byExpression.get(r.expression) ?? []) {
+        if (r.reading !== null && toHiragana(r.reading) !== toHiragana(c.reading)) continue;
+        // One value per Dictionary per candidate: the first (most specific) wins.
+        if (c.frequencies.some((f) => f.dictionaryTitle === d.title)) continue;
+        c.frequencies.push({ dictionaryTitle: d.title, value: r.value, displayValue: r.display });
+        if (c.frequencyRank === null) c.frequencyRank = rankBased ? r.value : -r.value;
+      }
+    }
+  }
+}
+
+/** Tier first; then more frequent; then the Dictionary's own popularity score; then shorter. */
+export function compareCandidates(a: Candidate, b: Candidate): number {
+  if (a.tier !== b.tier) return a.tier - b.tier;
+  if (a.frequencyRank !== b.frequencyRank) {
+    if (a.frequencyRank === null) return 1;
+    if (b.frequencyRank === null) return -1;
+    return a.frequencyRank - b.frequencyRank;
+  }
+  if (a.score !== b.score) return b.score - a.score;
+  if (a.expression.length !== b.expression.length) return a.expression.length - b.expression.length;
+  return a.expression < b.expression ? -1 : a.expression > b.expression ? 1 : 0;
+}
+
+/** Collects Japanese search candidates for a Query across all Dictionaries. */
+export function collectJapaneseCandidates(query: string, dictionaries: InstalledDictionary[]): CandidateSet {
+  const q = toHiragana(query);
+  const set = new CandidateSet();
+  for (const d of dictionaries) {
+    for (const m of d.reader.findExact([q])) set.add(m, Tier.Exact);
+    for (const m of d.reader.findStartingWith(q)) set.add(m, Tier.StartsWith);
+    for (const m of d.reader.findContaining(q)) set.add(m, Tier.Middle);
+  }
+  return set;
+}

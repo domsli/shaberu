@@ -51,12 +51,20 @@ export interface DictionaryDefinitions {
   entries: EntryDefinitions[];
 }
 
+export interface Frequency {
+  dictionaryTitle: string;
+  value: number;
+  displayValue: string;
+}
+
 /** All Entries sharing an Expression + Reading, across Dictionaries. */
 export interface ResultGroup {
   expression: string;
   reading: string;
   /** Definitions stacked in the user's Dictionary priority order. */
   dictionaries: DictionaryDefinitions[];
+  /** Frequency data, in Dictionary priority order. */
+  frequencies: Frequency[];
 }
 
 export type QueryKind = 'japanese' | 'english';
