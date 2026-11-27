@@ -39,7 +39,7 @@ export default function SettingsScreen() {
   }
 
   function confirmDelete(d: DictionaryInfo) {
-    Alert.alert(`Delete ${d.title}?`, 'Its Entries will be removed. Your History and Mined words are kept.', [
+    Alert.alert(`Delete ${d.title}?`, 'Its Entries will be removed. Your History and Mined Entries are kept.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',

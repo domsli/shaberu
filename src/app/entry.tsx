@@ -95,7 +95,7 @@ function Tags({ tags }: { tags: Tag[] }) {
     <View style={styles.tags}>
       {tags.map((t, i) => (
         <Text key={i} style={styles.tag} accessibilityHint={t.notes}>
-          {t.notes || t.name}
+          {t.name}
         </Text>
       ))}
     </View>

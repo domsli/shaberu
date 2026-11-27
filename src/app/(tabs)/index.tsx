@@ -42,7 +42,6 @@ export default function SearchScreen() {
 }
 
 function ResultRow({ group }: { group: ResultGroup }) {
-  const first = group.dictionaries[0]?.entries[0];
   return (
     <Pressable
       style={({ pressed }) => [styles.row, pressed && styles.pressed]}
@@ -57,7 +56,13 @@ function ResultRow({ group }: { group: ResultGroup }) {
           </Text>
         )}
       </View>
-      {first?.definitions.slice(0, 2).map((d, i) => <DefinitionSummary key={i} definition={d} />)}
+      {/* Each Dictionary's definitions, stacked in the user's priority order. */}
+      {group.dictionaries.map((d) => (
+        <View key={d.dictionaryId}>
+          {group.dictionaries.length > 1 && <Text style={styles.dictionaryTitle}>{d.dictionaryTitle}</Text>}
+          {d.entries[0]?.definitions.slice(0, 2).map((def, i) => <DefinitionSummary key={i} definition={def} />)}
+        </View>
+      ))}
     </Pressable>
   );
 }
@@ -78,4 +83,5 @@ const styles = StyleSheet.create({
   expression: { fontSize: 22, color: colors.text },
   reading: { fontSize: 15, color: colors.muted },
   mined: { fontSize: 15, color: colors.mined, fontWeight: '700' },
+  dictionaryTitle: { fontSize: 11, color: colors.muted, textTransform: 'uppercase', marginTop: 2 },
 });
