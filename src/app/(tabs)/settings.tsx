@@ -1,18 +1,19 @@
 import { useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
-import { getEngine, useEngineVersion } from '../../services/engine';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { DictionaryInfo } from '../../engine';
+import { getEngine, notifyEngineChanged, useEngineVersion } from '../../services/engine';
 import { pickAndImportDictionary } from '../../services/import';
-import { common } from '../../ui/theme';
+import { colors, common } from '../../ui/theme';
 
 export default function SettingsScreen() {
   useEngineVersion();
   const dictionaries = getEngine().listDictionaries();
-  const [progress, setProgress] = useState<number | null>(null);
+  const [progress, setProgress] = useState<{ fraction: number; stage: string } | null>(null);
 
   async function onImport() {
     try {
-      setProgress(0);
-      await pickAndImportDictionary((p) => setProgress(p.fraction));
+      setProgress({ fraction: 0, stage: 'Choosing file' });
+      await pickAndImportDictionary(setProgress);
     } catch (e) {
       Alert.alert('Import failed', e instanceof Error ? e.message : String(e));
     } finally {
@@ -20,21 +21,93 @@ export default function SettingsScreen() {
     }
   }
 
+  function move(index: number, delta: number) {
+    const ids = dictionaries.map((d) => d.id);
+    const [id] = ids.splice(index, 1);
+    ids.splice(index + delta, 0, id);
+    getEngine().setDictionaryOrder(ids);
+    notifyEngineChanged();
+  }
+
+  function confirmDelete(d: DictionaryInfo) {
+    Alert.alert(`Delete ${d.title}?`, 'Its Entries will be removed. Your History and Mined words are kept.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          getEngine().deleteDictionary(d.id);
+          notifyEngineChanged();
+        },
+      },
+    ]);
+  }
+
   return (
     <ScrollView style={common.screen} contentContainerStyle={common.padded}>
       <Text style={common.heading}>Dictionaries</Text>
+      <Text style={common.muted}>Higher Dictionaries' definitions are shown first.</Text>
       {dictionaries.length === 0 && <Text style={common.muted}>No Dictionaries installed.</Text>}
-      {dictionaries.map((d) => (
-        <View key={d.id}>
-          <Text style={common.body}>{d.title}</Text>
-          <Text style={common.muted}>{d.revision}</Text>
+      {dictionaries.map((d, i) => (
+        <View key={d.id} style={styles.dictionary}>
+          <View style={styles.dictionaryText}>
+            <Text style={common.body}>{d.title}</Text>
+            <Text style={common.muted}>
+              {d.bundledVersion ? `Bundled Dictionary · ${d.revision}` : d.revision}
+            </Text>
+          </View>
+          <IconButton label="↑" accessibilityLabel={`Move ${d.title} up`} disabled={i === 0} onPress={() => move(i, -1)} />
+          <IconButton
+            label="↓"
+            accessibilityLabel={`Move ${d.title} down`}
+            disabled={i === dictionaries.length - 1}
+            onPress={() => move(i, 1)}
+          />
+          <IconButton label="Delete" accessibilityLabel={`Delete ${d.title}`} danger onPress={() => confirmDelete(d)} />
         </View>
       ))}
       <Pressable style={common.button} onPress={onImport} disabled={progress !== null}>
         <Text style={common.buttonText}>
-          {progress === null ? 'Import Yomitan dictionary…' : `Importing… ${Math.round(progress * 100)}%`}
+          {progress === null ? 'Import Yomitan dictionary…' : `${progress.stage}… ${Math.round(progress.fraction * 100)}%`}
         </Text>
       </Pressable>
+
     </ScrollView>
   );
 }
+
+function IconButton({
+  label,
+  accessibilityLabel,
+  onPress,
+  disabled,
+  danger,
+}: {
+  label: string;
+  accessibilityLabel: string;
+  onPress: () => void;
+  disabled?: boolean;
+  danger?: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      hitSlop={6}
+      style={styles.iconButton}
+    >
+      <Text style={[styles.iconButtonText, danger && { color: colors.danger }, disabled && { color: colors.border }]}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  dictionary: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6 },
+  dictionaryText: { flex: 1 },
+  iconButton: { paddingHorizontal: 8, paddingVertical: 6 },
+  iconButtonText: { fontSize: 16, color: colors.accent },
+});

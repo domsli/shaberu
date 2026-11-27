@@ -30,6 +30,10 @@ export interface Engine {
   importDictionary(zip: Uint8Array, options?: ImportOptions): Promise<DictionaryInfo>;
   /** Installed Dictionaries in priority order. */
   listDictionaries(): DictionaryInfo[];
+  /** Deletes a Dictionary and all its Entries. */
+  deleteDictionary(id: string): void;
+  /** Sets the priority order: `ids` from highest to lowest priority. Unlisted Dictionaries go last. */
+  setDictionaryOrder(ids: string[]): void;
   search(query: string): SearchResult;
   /** Everything every Dictionary has for this Expression + Reading, or null. */
   getEntry(expression: string, reading: string): ResultGroup | null;
@@ -134,6 +138,28 @@ export function createEngine({ driver }: EngineOptions): Engine {
 
     listDictionaries() {
       return rows().map(toInfo);
+    },
+
+    deleteDictionary(id) {
+      const row = rows().find((r) => r.id === id);
+      if (!row) return;
+      main.run('DELETE FROM dictionaries WHERE id = ?', [id]);
+      readers.get(id)?.db.close();
+      readers.delete(id);
+      driver.delete(row.file);
+    },
+
+    setDictionaryOrder(ids) {
+      const current = rows().map((r) => r.id);
+      const order = [...ids.filter((id) => current.includes(id)), ...current.filter((id) => !ids.includes(id))];
+      main.exec('BEGIN');
+      try {
+        order.forEach((id, priority) => main.run('UPDATE dictionaries SET priority = ? WHERE id = ?', [priority, id]));
+        main.exec('COMMIT');
+      } catch (e) {
+        main.exec('ROLLBACK');
+        throw e;
+      }
     },
 
     search(query) {
