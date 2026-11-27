@@ -1,8 +1,56 @@
-import type { Definition } from './types';
+import type { Definition, StructuredContent } from './types';
+
+/** Elements that start a new line in extracted text. */
+const BLOCK_TAGS = new Set(['div', 'li', 'ul', 'ol', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'details', 'summary', 'p']);
+/** Elements whose text is never part of the definition's meaning. */
+const SKIPPED_TAGS = new Set(['rt', 'rp', 'img']);
+
+function isMetadata(data: Record<string, string> | undefined): boolean {
+  // Jitendex and similar dictionaries mark tag badges (part of speech, field,
+  // dialect...) with data-content="...-info"; they are not meanings.
+  const content = data?.content;
+  return typeof content === 'string' && content.endsWith('-info');
+}
+
+function collectText(node: StructuredContent, out: string[]): void {
+  if (typeof node === 'string') {
+    out.push(node);
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const child of node) collectText(child, out);
+    return;
+  }
+  if (!node || typeof node !== 'object') return;
+  const tag = typeof node.tag === 'string' ? node.tag : '';
+  if (SKIPPED_TAGS.has(tag) || isMetadata(node.data)) return;
+  if (tag === 'br') {
+    out.push('\n');
+    return;
+  }
+  const block = BLOCK_TAGS.has(tag);
+  if (block) out.push('\n');
+  if (node.content !== undefined) collectText(node.content, out);
+  if (tag === 'td' || tag === 'th') out.push(' ');
+  if (block) out.push('\n');
+}
+
+/** Plain text of structured content: block elements become separate lines. */
+export function structuredContentText(content: StructuredContent): string {
+  const out: string[] = [];
+  collectText(content, out);
+  return out
+    .join('')
+    .split('\n')
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter((line) => line.length > 0)
+    .join('\n');
+}
 
 /** Plain text of a definition, used to index Reverse Search. */
 export function definitionText(definition: Definition): string {
   if (definition.type === 'text') return definition.text;
+  if (definition.type === 'structured-content') return structuredContentText(definition.content);
   return '';
 }
 

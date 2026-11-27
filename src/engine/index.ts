@@ -14,6 +14,7 @@ import type { DictionaryInfo, ImportOptions, ResultGroup, SearchResult } from '.
 
 export * from './types';
 export { InvalidDictionaryError } from './importer';
+export { structuredContentText, definitionText } from './definition-text';
 export type { SqlDatabase, SqlDriver, SqlParams, SqlRow, SqlStatement, SqlValue } from './sql';
 
 const MAIN_DATABASE = 'shaberu.db';
@@ -30,6 +31,10 @@ export interface Engine {
   /** Installed Dictionaries in priority order. */
   listDictionaries(): DictionaryInfo[];
   search(query: string): SearchResult;
+  /** Everything every Dictionary has for this Expression + Reading, or null. */
+  getEntry(expression: string, reading: string): ResultGroup | null;
+  /** The bytes of an image from a Dictionary, or null. */
+  getMedia(dictionaryId: string, path: string): Uint8Array | null;
   close(): void;
 }
 
@@ -91,6 +96,11 @@ export function createEngine({ driver }: EngineOptions): Engine {
       expression,
       reading,
       frequencies,
+      pitches: dicts.flatMap((d) =>
+        reader(d)
+          .getPitches(expression, reading)
+          .map((p) => ({ dictionaryTitle: d.title, ...p })),
+      ),
       dictionaries: dicts
         .map((d) => ({ dictionaryId: d.id, dictionaryTitle: d.title, entries: reader(d).getEntries(expression, reading) }))
         .filter((d) => d.entries.length > 0),
@@ -137,6 +147,19 @@ export function createEngine({ driver }: EngineOptions): Engine {
       attachFrequencies(candidates, dictionaries);
       candidates.sort(compareCandidates);
       return { kind, groups: buildGroups(candidates.slice(0, RESULT_LIMIT)) };
+    },
+
+    getEntry(expression, reading) {
+      const dictionaries = installed();
+      const candidate: Candidate = { expression, reading, tier: 0, score: 0, frequencyRank: null, frequencies: [] };
+      attachFrequencies([candidate], dictionaries);
+      const [group] = buildGroups([candidate]);
+      return group.dictionaries.length > 0 ? group : null;
+    },
+
+    getMedia(dictionaryId, path) {
+      const row = rows().find((r) => r.id === dictionaryId);
+      return row ? reader(row).getMedia(path) : null;
     },
 
     close() {

@@ -7,7 +7,7 @@ import {
 import { definitionText, meaningsOf } from './definition-text';
 import { toHiragana } from './kana';
 import type { SqlDatabase } from './sql';
-import type { Definition, ImportOptions } from './types';
+import type { Definition, ImportOptions, PitchPosition } from './types';
 
 export class InvalidDictionaryError extends Error {
   constructor(message: string) {
@@ -128,6 +128,21 @@ function parseFrequency(data: unknown): { reading: string | null; value: number;
   return f && { reading: null, ...f };
 }
 
+/** Parses the data of a Yomitan `pitch` term meta row. */
+function parsePitch(data: unknown): { reading: string; positions: PitchPosition[] } | null {
+  if (!data || typeof data !== 'object') return null;
+  const o = data as { reading?: unknown; pitches?: unknown };
+  if (typeof o.reading !== 'string' || !Array.isArray(o.pitches)) return null;
+  const positions: PitchPosition[] = [];
+  for (const p of o.pitches) {
+    if (!p || typeof p !== 'object') continue;
+    const { position, tags } = p as { position?: unknown; tags?: unknown };
+    if (typeof position !== 'number' && typeof position !== 'string') continue;
+    positions.push({ position, tags: Array.isArray(tags) ? tags.filter((t): t is string => typeof t === 'string') : [] });
+  }
+  return positions.length > 0 ? { reading: o.reading, positions } : null;
+}
+
 /**
  * Imports a Yomitan dictionary zip into an empty database. Throws
  * InvalidDictionaryError for archives that are not valid Yomitan dictionaries;
@@ -149,7 +164,8 @@ export async function importDictionaryInto(
   const termBanks = bankFiles(names, 'term_bank');
   const tagBanks = bankFiles(names, 'tag_bank');
   const metaBanks = bankFiles(names, 'term_meta_bank');
-  const total = termBanks.length + tagBanks.length + metaBanks.length + 1;
+  const mediaFiles = names.filter((n) => !n.endsWith('/') && !n.toLowerCase().endsWith('.json'));
+  const total = termBanks.length + tagBanks.length + metaBanks.length + (mediaFiles.length > 0 ? 1 : 0) + 1;
   let done = 0;
   const step = async (stage: string) => {
     report(++done / total, stage);
@@ -222,17 +238,29 @@ export async function importDictionaryInto(
     const insertFrequency = db.prepare(
       'INSERT INTO frequencies (expression, reading, value, display) VALUES (?, ?, ?, ?)',
     );
+    const insertPitch = db.prepare('INSERT INTO pitches (expression, reading, positions) VALUES (?, ?, ?)');
     for (const bank of metaBanks) {
       for (const row of readBank(zip, bank)) {
         if (!Array.isArray(row) || typeof row[0] !== 'string') continue;
         if (row[1] === 'freq') {
           const f = parseFrequency(row[2]);
           if (f) insertFrequency.run([row[0], f.reading, f.value, f.display]);
+        } else if (row[1] === 'pitch') {
+          const p = parsePitch(row[2]);
+          if (p) insertPitch.run([row[0], p.reading, JSON.stringify(p.positions)]);
         }
       }
       await step('Importing frequency data');
     }
     insertFrequency.finalize();
+    insertPitch.finalize();
+
+    const insertMedia = db.prepare('INSERT OR REPLACE INTO media (path, data) VALUES (?, ?)');
+    for (const name of mediaFiles) {
+      insertMedia.run([name, readZipEntry(zip, name)]);
+    }
+    insertMedia.finalize();
+    if (mediaFiles.length > 0) await step('Importing images');
 
     createDictionaryIndexes(db);
     db.exec('COMMIT');

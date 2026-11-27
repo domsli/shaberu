@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
-import { FlatList, StyleSheet, Text, TextInput, View } from 'react-native';
+import { router } from 'expo-router';
+import { FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { ResultGroup } from '../../engine';
 import { getEngine, useEngineVersion } from '../../services/engine';
-import { DefinitionView } from '../../ui/DefinitionView';
+import { DefinitionSummary } from '../../ui/DefinitionView';
 import { colors, common } from '../../ui/theme';
 
 export default function SearchScreen() {
@@ -37,15 +38,16 @@ export default function SearchScreen() {
 function ResultRow({ group }: { group: ResultGroup }) {
   const first = group.dictionaries[0]?.entries[0];
   return (
-    <View style={styles.row}>
+    <Pressable
+      style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+      onPress={() => router.push({ pathname: '/entry', params: { expression: group.expression, reading: group.reading } })}
+    >
       <View style={styles.heading}>
         <Text style={styles.expression}>{group.expression}</Text>
         {group.reading !== group.expression && <Text style={styles.reading}>{group.reading}</Text>}
       </View>
-      {first?.definitions.slice(0, 3).map((d, i) => (
-        <DefinitionView key={i} definition={d} />
-      ))}
-    </View>
+      {first?.definitions.slice(0, 2).map((d, i) => <DefinitionSummary key={i} definition={d} />)}
+    </Pressable>
   );
 }
 
@@ -60,6 +62,7 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
   row: { paddingHorizontal: 16, paddingVertical: 10, gap: 4 },
+  pressed: { backgroundColor: colors.surface },
   heading: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
   expression: { fontSize: 22, color: colors.text },
   reading: { fontSize: 15, color: colors.muted },

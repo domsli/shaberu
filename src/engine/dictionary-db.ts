@@ -1,5 +1,5 @@
 import type { SqlDatabase } from './sql';
-import type { Definition, EntryDefinitions, Tag } from './types';
+import type { Definition, EntryDefinitions, PitchPosition, Tag } from './types';
 
 /**
  * The schema of one Dictionary's database file. The CI-built Bundled
@@ -29,6 +29,9 @@ export function createDictionarySchema(db: SqlDatabase): void {
     -- and each individual meaning, normalised, for whole-meaning ranking.
     CREATE VIRTUAL TABLE glossary_fts USING fts5(text, content='', tokenize='unicode61');
     CREATE TABLE meanings (term_id INTEGER NOT NULL, text TEXT NOT NULL);
+    CREATE TABLE pitches (expression TEXT NOT NULL, reading TEXT NOT NULL, positions TEXT NOT NULL);
+    -- Images referenced by definitions, kept on the phone for the renderer.
+    CREATE TABLE media (path TEXT PRIMARY KEY, data BLOB NOT NULL);
   `);
 }
 
@@ -40,6 +43,7 @@ export function createDictionaryIndexes(db: SqlDatabase): void {
     CREATE INDEX terms_key ON terms(expression, reading);
     CREATE INDEX frequencies_expression ON frequencies(expression);
     CREATE INDEX meanings_text ON meanings(text);
+    CREATE INDEX pitches_expression ON pitches(expression);
   `);
 }
 
@@ -171,6 +175,21 @@ export class DictionaryReader {
       );
     }
     return out;
+  }
+
+  /** Pitch accent records for this Expression + Reading. */
+  getPitches(expression: string, reading: string): { reading: string; positions: PitchPosition[] }[] {
+    return this.db
+      .all<{ reading: string; positions: string }>(
+        'SELECT reading, positions FROM pitches WHERE expression = ? AND reading = ?',
+        [expression, reading],
+      )
+      .map((r) => ({ reading: r.reading, positions: JSON.parse(r.positions) as PitchPosition[] }));
+  }
+
+  /** The bytes of a Dictionary image, or null. */
+  getMedia(path: string): Uint8Array | null {
+    return this.db.get<{ data: Uint8Array }>('SELECT data FROM media WHERE path = ?', [path])?.data ?? null;
   }
 
   /** All Entries with this Expression + Reading. */

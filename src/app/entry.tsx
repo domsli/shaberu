@@ -1,0 +1,100 @@
+import { Stack, useLocalSearchParams } from 'expo-router';
+import { useMemo } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import type { Tag } from '../engine';
+import { getEngine, useEngineVersion } from '../services/engine';
+import { DefinitionView } from '../ui/DefinitionView';
+import { PitchAccentView } from '../ui/PitchAccentView';
+import { colors, common } from '../ui/theme';
+
+export default function EntryScreen() {
+  const params = useLocalSearchParams<{ expression: string; reading: string }>();
+  const expression = String(params.expression ?? '');
+  const reading = String(params.reading ?? expression);
+  const version = useEngineVersion();
+  const entry = useMemo(() => getEngine().getEntry(expression, reading), [expression, reading, version]);
+
+  if (!entry) {
+    return (
+      <View style={[common.screen, common.padded]}>
+        <Stack.Screen options={{ title: expression }} />
+        <Text style={common.muted}>No installed Dictionary has this Entry any more.</Text>
+      </View>
+    );
+  }
+
+  return (
+    <ScrollView style={common.screen} contentContainerStyle={styles.content}>
+      <Stack.Screen options={{ title: entry.expression }} />
+      <View style={styles.header}>
+        <Text style={styles.expression} selectable>
+          {entry.expression}
+        </Text>
+        {entry.reading !== entry.expression && (
+          <Text style={styles.reading} selectable>
+            {entry.reading}
+          </Text>
+        )}
+      </View>
+
+      <PitchAccentView pitches={entry.pitches} />
+
+      {entry.frequencies.length > 0 && (
+        <View style={styles.tags}>
+          {entry.frequencies.map((f, i) => (
+            <Text key={i} style={styles.tag}>
+              {f.dictionaryTitle}: {f.displayValue}
+            </Text>
+          ))}
+        </View>
+      )}
+
+      {entry.dictionaries.map((d) => (
+        <View key={d.dictionaryId} style={styles.dictionary}>
+          <Text style={styles.dictionaryTitle}>{d.dictionaryTitle}</Text>
+          {d.entries.map((e, i) => (
+            <View key={i} style={styles.entry}>
+              <Tags tags={[...e.termTags, ...e.definitionTags]} />
+              {e.definitions.map((def, j) => (
+                <DefinitionView key={j} definition={def} dictionaryId={d.dictionaryId} />
+              ))}
+            </View>
+          ))}
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
+function Tags({ tags }: { tags: Tag[] }) {
+  if (tags.length === 0) return null;
+  return (
+    <View style={styles.tags}>
+      {tags.map((t, i) => (
+        <Text key={i} style={styles.tag} accessibilityHint={t.notes}>
+          {t.notes || t.name}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: { padding: 16, gap: 14, paddingBottom: 48 },
+  header: { gap: 2 },
+  expression: { fontSize: 34, color: colors.text },
+  reading: { fontSize: 18, color: colors.muted },
+  dictionary: { gap: 8 },
+  dictionaryTitle: { fontSize: 13, fontWeight: '600', color: colors.muted, textTransform: 'uppercase' },
+  entry: { gap: 6 },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  tag: {
+    fontSize: 12,
+    color: colors.muted,
+    backgroundColor: colors.surface,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+});

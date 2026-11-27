@@ -57,6 +57,18 @@ export interface Frequency {
   displayValue: string;
 }
 
+/** A pitch accent: the mora after which the pitch drops (0 = no drop), or a pattern string. */
+export interface PitchPosition {
+  position: number | string;
+  tags: string[];
+}
+
+export interface PitchAccent {
+  dictionaryTitle: string;
+  reading: string;
+  positions: PitchPosition[];
+}
+
 /** All Entries sharing an Expression + Reading, across Dictionaries. */
 export interface ResultGroup {
   expression: string;
@@ -65,6 +77,8 @@ export interface ResultGroup {
   dictionaries: DictionaryDefinitions[];
   /** Frequency data, in Dictionary priority order. */
   frequencies: Frequency[];
+  /** Pitch accent data, in Dictionary priority order. */
+  pitches: PitchAccent[];
 }
 
 export type QueryKind = 'japanese' | 'english';
