@@ -1,9 +1,21 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { ANKI_PLACEHOLDERS, type AnkiConfig, type AnkiInfo } from '../engine';
+import {
+  ANKI_PLACEHOLDERS,
+  ankiFetchLabel,
+  ankiSettingsView,
+  chooseAnkiNoteType,
+  chooseAnkiProfile,
+  insertAnkiPlaceholder,
+  syncAnkiFields,
+  type AnkiChoice,
+  type AnkiConfig,
+  type AnkiInfo,
+} from '../engine';
 import { fetchAnkiInfo } from '../services/anki-info';
 import { getEngine } from '../services/engine';
+import { ActionMenu, Dropdown } from '../ui/Dropdown';
 import { colors, common } from '../ui/theme';
 
 const DEFAULT_CONFIG: AnkiConfig = {
@@ -16,15 +28,31 @@ const DEFAULT_CONFIG: AnkiConfig = {
   ],
 };
 
+type Placeholder = (typeof ANKI_PLACEHOLDERS)[number];
+
 export default function AnkiSettingsScreen() {
-  const [config, setConfig] = useState<AnkiConfig>(() => getEngine().getAnkiConfig() ?? DEFAULT_CONFIG);
-  const [info, setInfo] = useState<AnkiInfo | null>(null);
+  // Opening settings only reads what was remembered; it never fetches.
+  const remembered = useRef(getEngine().getAnkiInfo()).current;
+  const [info, setInfo] = useState<AnkiInfo | null>(remembered?.info ?? null);
+  const [fetchedAt, setFetchedAt] = useState<number | null>(remembered?.fetchedAt ?? null);
+  const [config, setConfig] = useState<AnkiConfig>(() =>
+    syncAnkiFields(getEngine().getAnkiConfig() ?? DEFAULT_CONFIG, remembered?.info ?? null),
+  );
   const [fetching, setFetching] = useState(false);
-  const profile = info?.profiles.find((p) => p.name === config.profile) ?? info?.profiles[0];
+  // Where the cursor is in each field's template; unknown until the template has been focused.
+  const cursors = useRef<Record<number, number>>({});
+  const view = ankiSettingsView(config, info);
 
   const set = (patch: Partial<AnkiConfig>) => setConfig((c) => ({ ...c, ...patch }));
   const setField = (i: number, patch: Partial<AnkiConfig['fields'][number]>) =>
     setConfig((c) => ({ ...c, fields: c.fields.map((f, j) => (j === i ? { ...f, ...patch } : f)) }));
+
+  function insertPlaceholder(i: number, placeholder: Placeholder) {
+    const template = config.fields[i].template;
+    const cursor = cursors.current[i];
+    setConfig(insertAnkiPlaceholder(config, i, placeholder, cursor));
+    cursors.current[i] = Math.min(cursor ?? template.length, template.length) + placeholder.length + 2;
+  }
 
   async function fetchFromAnki() {
     setFetching(true);
@@ -33,30 +61,23 @@ export default function AnkiSettingsScreen() {
       if (!result) {
         Alert.alert(
           'Nothing received from AnkiMobile',
-          'Shaberu could not read the profiles, decks and note types from AnkiMobile. Type the names by hand instead.',
+          'Shaberu could not read the profiles, decks and Note Types from AnkiMobile. Type the names by hand instead.',
         );
         return;
       }
+      getEngine().saveAnkiInfo(result);
       setInfo(result);
-      if (!result.profiles.some((p) => p.name === config.profile)) set({ profile: result.profiles[0].name });
+      setFetchedAt(Date.now());
+      setConfig((c) =>
+        result.profiles.some((p) => p.name === c.profile)
+          ? syncAnkiFields(c, result)
+          : chooseAnkiProfile(c, result, result.profiles[0].name),
+      );
     } catch {
       Alert.alert('AnkiMobile not found', 'Install AnkiMobile, or type the names by hand.');
     } finally {
       setFetching(false);
     }
-  }
-
-  /** Picks a note type and lists its fields, keeping templates for fields with the same name. */
-  function chooseNoteType(name: string) {
-    const fields = profile?.noteTypes.find((t) => t.name === name)?.fields ?? [];
-    setConfig((c) => ({
-      ...c,
-      noteType: name,
-      fields:
-        fields.length > 0
-          ? fields.map((f) => ({ name: f, template: c.fields.find((x) => x.name === f)?.template ?? '' }))
-          : c.fields,
-    }));
   }
 
   function save() {
@@ -67,53 +88,88 @@ export default function AnkiSettingsScreen() {
       fields: config.fields.map((f) => ({ name: f.name.trim(), template: f.template })).filter((f) => f.name),
     };
     if (!trimmed.profile || !trimmed.deck || !trimmed.noteType || trimmed.fields.length === 0) {
-      Alert.alert('Incomplete', 'Profile, deck, note type and at least one field are needed.');
+      Alert.alert('Incomplete', 'Profile, deck, Note Type and at least one field are needed.');
       return;
     }
     getEngine().saveAnkiConfig(trimmed);
     router.back();
   }
 
+  const fixed = view.fields === 'fixed';
+  const chooseNoteType = (noteType: string) => setConfig(chooseAnkiNoteType(config, info, noteType));
   return (
     <ScrollView style={common.screen} contentContainerStyle={common.padded} keyboardShouldPersistTaps="handled">
       <Pressable style={common.secondaryButton} onPress={fetchFromAnki} disabled={fetching}>
-        <Text style={common.secondaryButtonText}>{fetching ? 'Waiting for AnkiMobile…' : 'Fetch from AnkiMobile'}</Text>
+        <Text style={common.secondaryButtonText}>
+          {fetching ? 'Waiting for AnkiMobile…' : ankiFetchLabel(fetchedAt, Date.now())}
+        </Text>
       </Pressable>
-      <Text style={common.muted}>Or type the names; they must match AnkiMobile exactly.</Text>
-      <Labelled label="Profile" value={config.profile} onChange={(profile) => set({ profile })} />
-      <Choices options={info?.profiles.map((p) => p.name)} selected={config.profile} onSelect={(p) => set({ profile: p })} />
-      <Labelled label="Deck" value={config.deck} onChange={(deck) => set({ deck })} />
-      <Choices options={profile?.decks} selected={config.deck} onSelect={(deck) => set({ deck })} />
-      <Labelled label="Note type" value={config.noteType} onChange={(noteType) => set({ noteType })} />
-      <Choices options={profile?.noteTypes.map((t) => t.name)} selected={config.noteType} onSelect={chooseNoteType} />
+      {!info && <Text style={common.muted}>Or type the names; they must match AnkiMobile exactly.</Text>}
+      <Setting
+        label="Profile"
+        value={config.profile}
+        choice={view.profile}
+        onChange={(profile) => set({ profile })}
+        onSelect={(profile) => setConfig(chooseAnkiProfile(config, info, profile))}
+      />
+      <Setting
+        label="Deck"
+        value={config.deck}
+        choice={view.deck}
+        onChange={(deck) => set({ deck })}
+        onSelect={(deck) => set({ deck })}
+      />
+      <Setting
+        label="Note Type"
+        value={config.noteType}
+        choice={view.noteType}
+        onChange={chooseNoteType}
+        onSelect={chooseNoteType}
+      />
 
       <Text style={[common.heading, styles.section]}>Fields</Text>
       <Text style={common.muted}>
-        Placeholders: {ANKI_PLACEHOLDERS.map((p) => `{${p}}`).join(' ')}. HTML is allowed.
+        {fixed ? 'The fields of this Note Type. ' : ''}Templates use placeholders such as {'{expression}'}. HTML is
+        allowed.
       </Text>
       {config.fields.map((f, i) => (
-        <View key={i} style={styles.field}>
+        <View key={fixed ? f.name : i} style={styles.field}>
           <View style={styles.fieldHeader}>
-            <TextInput
-              style={[styles.input, styles.fieldName]}
-              value={f.name}
-              onChangeText={(name) => setField(i, { name })}
-              placeholder="Field name"
-              autoCapitalize="none"
-              autoCorrect={false}
+            {fixed ? (
+              <Text style={[styles.fieldName, styles.fixedName]}>{f.name}</Text>
+            ) : (
+              <TextInput
+                style={[styles.input, styles.fieldName]}
+                value={f.name}
+                onChangeText={(name) => setField(i, { name })}
+                placeholder="Field name"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            )}
+            <ActionMenu
+              label="Placeholder"
+              options={ANKI_PLACEHOLDERS.map((p) => `{${p}}`)}
+              onSelect={(p) => insertPlaceholder(i, p.slice(1, -1) as Placeholder)}
             />
-            <Pressable
-              onPress={() => setConfig((c) => ({ ...c, fields: c.fields.filter((_, j) => j !== i) }))}
-              accessibilityLabel={`Remove field ${f.name}`}
-              hitSlop={8}
-            >
-              <Text style={{ color: colors.danger }}>Remove</Text>
-            </Pressable>
+            {!fixed && (
+              <Pressable
+                onPress={() => {
+                  cursors.current = {};
+                  setConfig((c) => ({ ...c, fields: c.fields.filter((_, j) => j !== i) }));
+                }}
+                accessibilityLabel={`Remove field ${f.name}`}
+                hitSlop={8}
+              >
+                <Text style={{ color: colors.danger }}>Remove</Text>
+              </Pressable>
+            )}
           </View>
           <TextInput
             style={[styles.input, styles.template]}
             value={f.template}
             onChangeText={(template) => setField(i, { template })}
+            onSelectionChange={(e) => (cursors.current[i] = e.nativeEvent.selection.start)}
             placeholder="{expression}"
             autoCapitalize="none"
             autoCorrect={false}
@@ -121,12 +177,14 @@ export default function AnkiSettingsScreen() {
           />
         </View>
       ))}
-      <Pressable
-        style={common.secondaryButton}
-        onPress={() => setConfig((c) => ({ ...c, fields: [...c.fields, { name: '', template: '' }] }))}
-      >
-        <Text style={common.secondaryButtonText}>Add field</Text>
-      </Pressable>
+      {!fixed && (
+        <Pressable
+          style={common.secondaryButton}
+          onPress={() => setConfig((c) => ({ ...c, fields: [...c.fields, { name: '', template: '' }] }))}
+        >
+          <Text style={common.secondaryButtonText}>Add field</Text>
+        </Pressable>
+      )}
       <Pressable style={common.button} onPress={save}>
         <Text style={common.buttonText}>Save</Text>
       </Pressable>
@@ -134,30 +192,25 @@ export default function AnkiSettingsScreen() {
   );
 }
 
-/** The names fetched from AnkiMobile, as a tappable list under a text field. */
-function Choices({
-  options,
-  selected,
+/** One of Profile, Deck or Note Type: a native pop-up menu when AnkiMobile's choices are known, else a text field. */
+function Setting({
+  label,
+  value,
+  choice,
+  onChange,
   onSelect,
 }: {
-  options: string[] | undefined;
-  selected: string;
-  onSelect: (value: string) => void;
+  label: string;
+  value: string;
+  choice: AnkiChoice;
+  onChange: (v: string) => void;
+  onSelect: (v: string) => void;
 }) {
-  if (!options || options.length === 0) return null;
+  if (choice.kind === 'text') return <Labelled label={label} value={value} onChange={onChange} />;
   return (
-    <View style={styles.choices}>
-      {options.map((o) => (
-        <Pressable
-          key={o}
-          onPress={() => onSelect(o)}
-          style={[styles.choice, o === selected && styles.choiceSelected]}
-          accessibilityRole="button"
-          accessibilityState={{ selected: o === selected }}
-        >
-          <Text style={[styles.choiceText, o === selected && styles.choiceTextSelected]}>{o}</Text>
-        </Pressable>
-      ))}
+    <View style={styles.labelled}>
+      <Dropdown label={label} value={value} options={choice.options} onSelect={onSelect} />
+      {choice.stale && <Text style={styles.warning}>“{value}” is not in AnkiMobile.</Text>}
     </View>
   );
 }
@@ -180,12 +233,8 @@ function Labelled({ label, value, onChange }: { label: string; value: string; on
 
 const styles = StyleSheet.create({
   section: { marginTop: 8 },
-  choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  choice: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, backgroundColor: colors.surface },
-  choiceSelected: { backgroundColor: colors.accent },
-  choiceText: { fontSize: 14, color: colors.text },
-  choiceTextSelected: { color: colors.accentText },
   labelled: { gap: 4 },
+  warning: { fontSize: 13, color: colors.danger },
   input: {
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
@@ -199,5 +248,6 @@ const styles = StyleSheet.create({
   field: { gap: 6, padding: 10, borderRadius: 10, backgroundColor: colors.surface },
   fieldHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   fieldName: { flex: 1 },
+  fixedName: { fontSize: 15, fontWeight: '600', color: colors.text },
   template: { minHeight: 44, fontFamily: 'Menlo' },
 });
