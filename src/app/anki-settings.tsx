@@ -98,7 +98,12 @@ export default function AnkiSettingsScreen() {
   const fixed = view.fields === 'fixed';
   const chooseNoteType = (noteType: string) => setConfig(chooseAnkiNoteType(config, info, noteType));
   return (
-    <ScrollView style={common.screen} contentContainerStyle={common.padded} keyboardShouldPersistTaps="handled">
+    <ScrollView
+      style={common.screen}
+      contentContainerStyle={common.padded}
+      contentInsetAdjustmentBehavior="automatic"
+      keyboardShouldPersistTaps="handled"
+    >
       <Pressable style={common.secondaryButton} onPress={fetchFromAnki} disabled={fetching}>
         <Text style={common.secondaryButtonText}>
           {fetching ? 'Waiting for AnkiMobile…' : ankiFetchLabel(fetchedAt, Date.now())}
