@@ -1,8 +1,8 @@
 import type { AnkiConfig } from './anki';
 import { ANKI_PLACEHOLDERS } from './anki';
-import type { AnkiInfo, AnkiProfileInfo } from './anki-info';
+import type { AnkiInfo, AnkiNoteTypeInfo } from './anki-info';
 
-/** How one of Profile, Deck or Note Type is entered. */
+/** How one of Deck or Note Type is entered. */
 export type AnkiChoice =
   | { kind: 'text' }
   /** `stale`: the current value is not among the options (renamed or deleted in AnkiMobile). */
@@ -10,7 +10,6 @@ export type AnkiChoice =
 
 /** What the Anki settings screen shows for a config and the remembered AnkiMobile info. */
 export interface AnkiSettingsView {
-  profile: AnkiChoice;
   deck: AnkiChoice;
   noteType: AnkiChoice;
   /** 'fixed': one row per field of the Note Type, no add/remove/rename. 'editable': today's list. */
@@ -22,27 +21,33 @@ function choice(options: string[], value: string): AnkiChoice {
   return { kind: 'dropdown', options, stale: !options.includes(value) };
 }
 
-function profileOf(config: AnkiConfig, info: AnkiInfo | null): AnkiProfileInfo | undefined {
-  return info?.profiles.find((p) => p.name === config.profile);
+const unique = (names: string[]) => [...new Set(names)];
+
+/** Every deck in every fetched profile; Shaberu does not choose a profile. */
+function allDecks(info: AnkiInfo | null): string[] {
+  return unique(info?.profiles.flatMap((p) => p.decks) ?? []);
+}
+
+/** Every Note Type in every fetched profile; the first with a given name wins. */
+function allNoteTypes(info: AnkiInfo | null): AnkiNoteTypeInfo[] {
+  const seen = new Map<string, AnkiNoteTypeInfo>();
+  for (const t of info?.profiles.flatMap((p) => p.noteTypes) ?? []) if (!seen.has(t.name)) seen.set(t.name, t);
+  return [...seen.values()];
 }
 
 /** The field names of the chosen Note Type, or null when they are not known. */
 function knownFields(config: AnkiConfig, info: AnkiInfo | null): string[] | null {
-  const fields = profileOf(config, info)?.noteTypes.find((t) => t.name === config.noteType)?.fields;
+  const fields = allNoteTypes(info).find((t) => t.name === config.noteType)?.fields;
   return fields && fields.length > 0 ? fields : null;
 }
 
 export function ankiSettingsView(config: AnkiConfig, info: AnkiInfo | null): AnkiSettingsView {
-  const profile = profileOf(config, info);
   return {
-    profile: choice(info?.profiles.map((p) => p.name) ?? [], config.profile),
-    deck: profile ? choice(profile.decks, config.deck) : { kind: 'text' },
-    noteType: profile
-      ? choice(
-          profile.noteTypes.map((t) => t.name),
-          config.noteType,
-        )
-      : { kind: 'text' },
+    deck: choice(allDecks(info), config.deck),
+    noteType: choice(
+      allNoteTypes(info).map((t) => t.name),
+      config.noteType,
+    ),
     fields: knownFields(config, info) ? 'fixed' : 'editable',
   };
 }
@@ -63,21 +68,6 @@ export function syncAnkiFields(config: AnkiConfig, info: AnkiInfo | null): AnkiC
 /** Picks a Note Type; its fields replace the current ones when known. */
 export function chooseAnkiNoteType(config: AnkiConfig, info: AnkiInfo | null, noteType: string): AnkiConfig {
   return syncAnkiFields({ ...config, noteType }, info);
-}
-
-/**
- * Picks a profile. Deck and Note Type are kept when the new profile has them,
- * otherwise reset to its first entry.
- */
-export function chooseAnkiProfile(config: AnkiConfig, info: AnkiInfo | null, profile: string): AnkiConfig {
-  const next = info?.profiles.find((p) => p.name === profile);
-  const moved = { ...config, profile };
-  if (!next) return moved;
-  const deck = next.decks.includes(config.deck) ? config.deck : (next.decks[0] ?? config.deck);
-  const noteType = next.noteTypes.some((t) => t.name === config.noteType)
-    ? config.noteType
-    : (next.noteTypes[0]?.name ?? config.noteType);
-  return chooseAnkiNoteType({ ...moved, deck }, info, noteType);
 }
 
 /** Inserts `{placeholder}` into a field's template at `cursor`, or at the end when unknown. */

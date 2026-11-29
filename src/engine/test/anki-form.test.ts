@@ -3,7 +3,6 @@ import {
   ankiFetchLabel,
   ankiSettingsView,
   chooseAnkiNoteType,
-  chooseAnkiProfile,
   insertAnkiPlaceholder,
   syncAnkiFields,
   type AnkiConfig,
@@ -27,7 +26,6 @@ const info: AnkiInfo = {
 };
 
 const config: AnkiConfig = {
-  profile: 'User 1',
   deck: 'Japanese',
   noteType: 'Basic',
   fields: [
@@ -39,35 +37,35 @@ const config: AnkiConfig = {
 describe('Anki settings view', () => {
   it('uses free text for everything without AnkiMobile info', () => {
     expect(ankiSettingsView(config, null)).toEqual({
-      profile: { kind: 'text' },
       deck: { kind: 'text' },
       noteType: { kind: 'text' },
       fields: 'editable',
     });
   });
 
-  it('shows dropdowns scoped to the chosen profile, with fixed fields', () => {
+  it('shows dropdowns of the decks and Note Types of every fetched profile, with fixed fields', () => {
     expect(ankiSettingsView(config, info)).toEqual({
-      profile: { kind: 'dropdown', options: ['User 1', 'Other'], stale: false },
-      deck: { kind: 'dropdown', options: ['Default', 'Japanese'], stale: false },
+      deck: { kind: 'dropdown', options: ['Default', 'Japanese', 'Vocab'], stale: false },
       noteType: { kind: 'dropdown', options: ['Basic', 'Mining', 'Bare'], stale: false },
       fields: 'fixed',
     });
-    expect(ankiSettingsView({ ...config, profile: 'Other' }, info).deck).toMatchObject({ options: ['Vocab'] });
+  });
+
+  it('takes the fields of the first Note Type with a given name', () => {
+    const c = chooseAnkiNoteType(config, info, 'Mining');
+    expect(c.fields.map((f) => f.name)).toEqual(['Word', 'Reading', 'Meaning']);
   });
 
   it('flags saved values missing from the info as stale, but keeps them', () => {
     const view = ankiSettingsView({ ...config, deck: 'Gone', noteType: 'Old' }, info);
-    expect(view.deck).toEqual({ kind: 'dropdown', options: ['Default', 'Japanese'], stale: true });
+    expect(view.deck).toMatchObject({ stale: true });
     expect(view.noteType).toMatchObject({ stale: true });
     expect(view.fields).toBe('editable');
-    expect(ankiSettingsView({ ...config, profile: 'Gone' }, info).profile).toMatchObject({ stale: true });
   });
 
   it('falls back to free text for a deck or Note Type list that came back empty', () => {
     const empty: AnkiInfo = { profiles: [{ name: 'User 1', decks: [], noteTypes: [] }] };
     const view = ankiSettingsView(config, empty);
-    expect(view.profile.kind).toBe('dropdown');
     expect(view.deck).toEqual({ kind: 'text' });
     expect(view.noteType).toEqual({ kind: 'text' });
   });
@@ -103,23 +101,6 @@ describe('choosing a Note Type', () => {
       { name: 'Front', template: 'f' },
       { name: 'Back', template: '' },
     ]);
-  });
-});
-
-describe('choosing a profile', () => {
-  it('keeps Deck and Note Type that exist in the new profile', () => {
-    const c = chooseAnkiProfile({ ...config, deck: 'Vocab', noteType: 'Mining' }, info, 'Other');
-    expect(c).toMatchObject({ profile: 'Other', deck: 'Vocab', noteType: 'Mining' });
-  });
-
-  it('resets Deck and Note Type to the first entries when missing, re-deriving fields', () => {
-    const c = chooseAnkiProfile(config, info, 'Other');
-    expect(c).toMatchObject({ profile: 'Other', deck: 'Vocab', noteType: 'Mining' });
-    expect(c.fields.map((f) => f.name)).toEqual(['Word', 'Meaning']);
-  });
-
-  it('only changes the profile when it is not in the info', () => {
-    expect(chooseAnkiProfile(config, info, 'Typed')).toEqual({ ...config, profile: 'Typed' });
   });
 });
 

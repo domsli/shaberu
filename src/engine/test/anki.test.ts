@@ -26,7 +26,6 @@ const first = buildDictionaryZip({
 const second = buildDictionaryZip({ title: 'Second', terms: [term('猫', 'ねこ', ['a cat; puss'])] });
 
 const config: AnkiConfig = {
-  profile: 'User 1',
   deck: 'Japanese::Mining',
   noteType: 'Shaberu & Co',
   fields: [
@@ -53,11 +52,11 @@ function params(url: string): URLSearchParams {
 }
 
 describe('Note URL building', () => {
-  it('fills every placeholder and names the profile, deck and note type', async () => {
+  it('fills every placeholder and names the deck and note type, and never a profile', async () => {
     const url = buildAddNoteUrl(await catGroup(), config);
     const p = params(url);
 
-    expect(p.get('profile')).toBe('User 1');
+    expect(p.has('profile')).toBe(false);
     expect(p.get('deck')).toBe('Japanese::Mining');
     expect(p.get('type')).toBe('Shaberu & Co');
     expect(p.get('fldWord')).toBe('猫');
@@ -161,7 +160,7 @@ describe('Sent Notes and Mined', () => {
 });
 
 describe('Anki settings', () => {
-  it('saves the profile, deck, note type and field mapping across restarts', () => {
+  it('saves the deck, note type and field mapping across restarts', () => {
     const ctx = createTestEngine();
     expect(ctx.engine.getAnkiConfig()).toBeNull();
 

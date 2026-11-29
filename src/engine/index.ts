@@ -25,7 +25,6 @@ export {
   ankiFetchLabel,
   ankiSettingsView,
   chooseAnkiNoteType,
-  chooseAnkiProfile,
   insertAnkiPlaceholder,
   syncAnkiFields,
   type AnkiChoice,

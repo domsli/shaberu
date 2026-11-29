@@ -6,7 +6,6 @@ import {
   ankiFetchLabel,
   ankiSettingsView,
   chooseAnkiNoteType,
-  chooseAnkiProfile,
   insertAnkiPlaceholder,
   syncAnkiFields,
   type AnkiChoice,
@@ -19,7 +18,6 @@ import { ActionMenu, Dropdown } from '../ui/Dropdown';
 import { colors, common } from '../ui/theme';
 
 const DEFAULT_CONFIG: AnkiConfig = {
-  profile: 'User 1',
   deck: 'Default',
   noteType: 'Basic',
   fields: [
@@ -68,11 +66,7 @@ export default function AnkiSettingsScreen() {
       getEngine().saveAnkiInfo(result);
       setInfo(result);
       setFetchedAt(Date.now());
-      setConfig((c) =>
-        result.profiles.some((p) => p.name === c.profile)
-          ? syncAnkiFields(c, result)
-          : chooseAnkiProfile(c, result, result.profiles[0].name),
-      );
+      setConfig((c) => syncAnkiFields(c, result));
     } catch {
       Alert.alert('AnkiMobile not found', 'Install AnkiMobile, or type the names by hand.');
     } finally {
@@ -82,13 +76,12 @@ export default function AnkiSettingsScreen() {
 
   function save() {
     const trimmed: AnkiConfig = {
-      profile: config.profile.trim(),
       deck: config.deck.trim(),
       noteType: config.noteType.trim(),
       fields: config.fields.map((f) => ({ name: f.name.trim(), template: f.template })).filter((f) => f.name),
     };
-    if (!trimmed.profile || !trimmed.deck || !trimmed.noteType || trimmed.fields.length === 0) {
-      Alert.alert('Incomplete', 'Profile, deck, Note Type and at least one field are needed.');
+    if (!trimmed.deck || !trimmed.noteType || trimmed.fields.length === 0) {
+      Alert.alert('Incomplete', 'Deck, Note Type and at least one field are needed.');
       return;
     }
     getEngine().saveAnkiConfig(trimmed);
@@ -110,13 +103,6 @@ export default function AnkiSettingsScreen() {
         </Text>
       </Pressable>
       {!info && <Text style={common.muted}>Or type the names; they must match AnkiMobile exactly.</Text>}
-      <Setting
-        label="Profile"
-        value={config.profile}
-        choice={view.profile}
-        onChange={(profile) => set({ profile })}
-        onSelect={(profile) => setConfig(chooseAnkiProfile(config, info, profile))}
-      />
       <Setting
         label="Deck"
         value={config.deck}
@@ -197,7 +183,7 @@ export default function AnkiSettingsScreen() {
   );
 }
 
-/** One of Profile, Deck or Note Type: a native pop-up menu when AnkiMobile's choices are known, else a text field. */
+/** Deck or Note Type: a native pop-up menu when AnkiMobile's choices are known, else a text field. */
 function Setting({
   label,
   value,
