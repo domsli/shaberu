@@ -2,9 +2,12 @@ import { definitionsToHtml, escapeHtml } from './html';
 import type { DictionaryDefinitions, ResultGroup } from './types';
 import { youglishUrl } from './youglish';
 
-/** Where Notes go in AnkiMobile, and how each field of the note type is filled. */
+/**
+ * Where Notes go in AnkiMobile, and how each field of the note type is filled.
+ * There is no profile: AnkiMobile only adds to the profile that is open, so Shaberu
+ * does not name one.
+ */
 export interface AnkiConfig {
-  profile: string;
   deck: string;
   noteType: string;
   /** Each field of the note type, with a template using {placeholders}. */
@@ -89,7 +92,6 @@ export function buildAddNoteUrl(
   options: { allowDuplicate?: boolean } = {},
 ): string {
   const params: [string, string][] = [
-    ['profile', config.profile],
     ['type', config.noteType],
     ['deck', config.deck],
     ...config.fields.map(({ name, template }): [string, string] => [`fld${name}`, fillTemplate(template, group)]),

@@ -22,7 +22,7 @@ async function open(group: ResultGroup, allowDuplicate: boolean): Promise<void> 
 export function addToAnki(group: ResultGroup): void {
   const config = getEngine().getAnkiConfig();
   if (!config || config.fields.length === 0) {
-    Alert.alert('Set up Anki first', 'Choose the profile, deck, note type and fields Notes should use.', [
+    Alert.alert('Set up Anki first', 'Choose the deck, note type and fields Notes should use.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Anki settings', onPress: () => router.push('/anki-settings') },
     ]);

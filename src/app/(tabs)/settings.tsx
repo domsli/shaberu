@@ -86,7 +86,7 @@ export default function SettingsScreen() {
       <View style={common.separator} />
       <Text style={common.heading}>Anki</Text>
       <Link href="/anki-settings" style={styles.link}>
-        Profile, deck, note type and fields
+        Deck, note type and fields
       </Link>
 
       <View style={common.separator} />

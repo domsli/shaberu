@@ -12,6 +12,7 @@ import {
 import type { SqlDatabase, SqlDriver } from './sql';
 import { createUserDataSchema, History, SentNotes, Settings } from './user-data';
 import type { AnkiConfig } from './anki';
+import type { AnkiInfo } from './anki-info';
 import type { DictionaryInfo, HistoryItem, ImportOptions, ResultGroup, SearchResult } from './types';
 
 export * from './types';
@@ -20,6 +21,15 @@ export { DICTIONARY_SCHEMA_VERSION } from './dictionary-db';
 export { youglishUrl } from './youglish';
 export { ANKI_PLACEHOLDERS, buildAddNoteUrl, fillTemplate, parseAnkiCallback, type AnkiConfig } from './anki';
 export { definitionsToHtml, structuredContentToHtml } from './html';
+export {
+  ankiFetchLabel,
+  ankiSettingsView,
+  chooseAnkiNoteType,
+  insertAnkiPlaceholder,
+  syncAnkiFields,
+  type AnkiChoice,
+  type AnkiSettingsView,
+} from './anki-form';
 export { parseAnkiInfo, type AnkiInfo, type AnkiNoteTypeInfo, type AnkiProfileInfo } from './anki-info';
 export { structuredContentText, definitionText } from './definition-text';
 export type { SqlDatabase, SqlDriver, SqlParams, SqlRow, SqlStatement, SqlValue } from './sql';
@@ -66,6 +76,10 @@ export interface Engine {
   isMined(expression: string, reading: string): boolean;
   getAnkiConfig(): AnkiConfig | null;
   saveAnkiConfig(config: AnkiConfig): void;
+  /** The last successfully parsed AnkiMobile info and when it was fetched (ms since epoch), or null. */
+  getAnkiInfo(): { info: AnkiInfo; fetchedAt: number } | null;
+  /** Remembers AnkiMobile info, replacing any earlier. Only successful parses should be saved. */
+  saveAnkiInfo(info: AnkiInfo, fetchedAt?: number): void;
   close(): void;
 }
 
@@ -304,6 +318,8 @@ export function createEngine({ driver }: EngineOptions): Engine {
     isMined: (expression, reading) => sentNotes.isMined(expression, reading),
     getAnkiConfig: () => settings.get<AnkiConfig>('anki'),
     saveAnkiConfig: (config) => settings.set('anki', config),
+    getAnkiInfo: () => settings.get<{ info: AnkiInfo; fetchedAt: number }>('anki-info'),
+    saveAnkiInfo: (info, fetchedAt = Date.now()) => settings.set('anki-info', { info, fetchedAt }),
 
     close() {
       for (const r of readers.values()) r.db.close();
