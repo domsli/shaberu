@@ -49,6 +49,18 @@ const CHUNK = 1 << 20;
 let cancelCurrent: (() => void) | null = null;
 const yieldToUi = () => new Promise<void>((r) => setTimeout(r, 0));
 
+/**
+ * Deletes `file` if it is there. Native `exists` can be stale, and deleting a
+ * file that is already gone throws, so a failed delete is ignored here.
+ */
+function removeFile(file: File): void {
+  try {
+    file.delete();
+  } catch {
+    // Already gone (or cannot be removed); nothing to clean up.
+  }
+}
+
 /** Fetches the latest published Bundled Dictionary manifest. */
 export async function fetchLatestManifest(): Promise<BundledDictionaryManifest> {
   const res = await fetch(MANIFEST_URL, { cache: 'no-store' });
@@ -63,7 +75,7 @@ export async function fetchLatestManifest(): Promise<BundledDictionaryManifest> 
 
 /** Decompresses a gzip file into `out`, reporting progress. */
 async function gunzipFile(source: File, out: File, onProgress: (fraction: number) => void): Promise<void> {
-  if (out.exists) out.delete();
+  removeFile(out);
   out.create();
   const input = source.open(FileMode.ReadOnly);
   const output = out.open(FileMode.Truncate);
@@ -101,14 +113,19 @@ export async function installBundledDictionary(manifest?: BundledDictionaryManif
     fileName = `bundled-${m.version}.db`;
 
     setStatus({ phase: 'downloading', fraction: 0, totalBytes: m.compressedSize });
-    if (compressed.exists) compressed.delete();
+    removeFile(compressed);
     const task = File.createDownloadTask(m.url, compressed, {
-      onProgress: ({ bytesWritten, totalBytes }) =>
+      // The native download module reports these as 64-bit integers, which
+      // arrive in JS as BigInt; coerce them so the arithmetic below is valid.
+      onProgress: ({ bytesWritten, totalBytes }) => {
+        const written = Number(bytesWritten);
+        const total = Number(totalBytes);
         setStatus({
           phase: 'downloading',
-          fraction: bytesWritten / (totalBytes > 0 ? totalBytes : m.compressedSize),
-          totalBytes: totalBytes > 0 ? totalBytes : m.compressedSize,
-        }),
+          fraction: Math.min(written / (total > 0 ? total : m.compressedSize), 1),
+          totalBytes: total > 0 ? total : m.compressedSize,
+        });
+      },
     });
     let cancelled = false;
     cancelCurrent = () => {
@@ -121,7 +138,7 @@ export async function installBundledDictionary(manifest?: BundledDictionaryManif
     });
     cancelCurrent = null;
     if (cancelled) {
-      if (compressed.exists) compressed.delete();
+      removeFile(compressed);
       setStatus({ phase: 'idle' });
       return;
     }
@@ -130,12 +147,12 @@ export async function installBundledDictionary(manifest?: BundledDictionaryManif
     const database = new File(databaseUri(fileName));
     setStatus({ phase: 'decompressing', fraction: 0 });
     await gunzipFile(compressed, database, (fraction) => setStatus({ phase: 'decompressing', fraction }));
-    compressed.delete();
+    removeFile(compressed);
 
     setStatus({ phase: 'verifying' });
     const digest = (await database.digest('SHA-256')).toLowerCase();
     if (digest !== m.sha256.toLowerCase()) {
-      database.delete();
+      removeFile(database);
       throw new Error('The downloaded dictionary is corrupt (checksum mismatch). Please try again.');
     }
 
@@ -147,7 +164,7 @@ export async function installBundledDictionary(manifest?: BundledDictionaryManif
   } catch (e) {
     cancelCurrent = null;
     try {
-      if (compressed.exists) compressed.delete();
+      removeFile(compressed);
     } catch {
       // Best-effort cleanup.
     }
